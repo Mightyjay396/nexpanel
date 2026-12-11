@@ -458,9 +458,11 @@ tracks(T) when is_binary(T) -> tracks(try json:decode(T) catch _:_ -> #{} end);
 tracks(T) when is_map(T) ->
     Strs = fun(K) -> case maps:get(K, T, []) of L when is_list(L) -> [X || X <- L, is_binary(X)]; _ -> [] end end,
     %% adaptive: lower qualities when the buffer runs low (DASH / HLS sources with several qualities, the engine checks);
-    %% rs_all: restreamer lines get every quality in HLS (up to the channel's own) to adapt on their side
+    %% rs_all: restreamer lines get every quality in HLS (up to the channel's own) to adapt on their side;
+    %% app_all: so do the lines of the apps in Settings > Streaming (their user agent), whose player picks the quality
     #{<<"video">> => case maps:get(<<"video">>, T, <<>>) of V when is_binary(V) -> V; _ -> <<>> end, <<"audio">> => Strs(<<"audio">>), <<"subs">> => Strs(<<"subs">>),
-      <<"adaptive">> => maps:get(<<"adaptive">>, T, false) =:= true, <<"rs_all">> => maps:get(<<"rs_all">>, T, false) =:= true};
+      <<"adaptive">> => maps:get(<<"adaptive">>, T, false) =:= true, <<"rs_all">> => maps:get(<<"rs_all">>, T, false) =:= true,
+      <<"app_all">> => maps:get(<<"app_all">>, T, false) =:= true};
 tracks(_) -> tracks(#{}).
 
 %% the files a created channel plays on this server, in order (series = all their episodes); files kept on another server are skipped;

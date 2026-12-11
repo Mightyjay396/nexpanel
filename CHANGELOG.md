@@ -3,6 +3,15 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.5
+
+### Added
+- **Every quality for apps (beta)**: Settings > Streaming > Apps that get every quality lists apps by a part of their
+  user agent (one per line, any case). On the DASH channels with "Every quality for apps" on (Edit > Map, or Map for
+  many channels), a line watching from one of these apps gets every quality of the source in the HLS link (`.m3u8`),
+  up to the quality chosen in Map: the app's player picks the quality to its connection (adaptive bitrate). Still one
+  connection; other apps and the MPEG-TS link keep one quality. Load balancers included.
+
 ## 1.6.4
 
 ### Added

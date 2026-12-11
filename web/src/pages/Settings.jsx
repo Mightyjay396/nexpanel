@@ -73,6 +73,7 @@ const SECTIONS = {
       N("client_prebuffer_s", "Prebuffer (seconds)", "Video already buffered sent to a new viewer so the channel starts instantly. 0 = start at the latest keyframe."),
       N("hls_segment_s", "HLS segment length (seconds)"),
       N("hls_list_size", "HLS playlist size (segments)", "3 to 30"),
+      { key: "abr_apps", label: "Apps that get every quality", type: "textarea", hint: "One per line, a part of the app's user agent (any case), e.g. MyApp/. On the channels with \"Every quality for apps\" on (Live streams > Edit > Map), a line watching from one of these apps gets every quality of the source in the HLS link (.m3u8) and the app's player picks the quality to its connection (adaptive bitrate). Other apps, and the MPEG-TS link, keep one quality. Empty = none." },
     ]],
     ["Load balancing", [
       S("split_by", "Send new viewers to", [["conn", "The server with the fewest connections"], ["maxclients", "The server with the lowest % of its max clients"], ["guar_band", "The server with the lowest % of its network speed"], ["band", "The server using the least bandwidth"]], "Among the servers of the channel that are online, answering and not full. Network speed is set in Servers > Edit"),

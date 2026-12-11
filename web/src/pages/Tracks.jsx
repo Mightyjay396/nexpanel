@@ -14,7 +14,7 @@ const pretty = (id) => {
 const isRule = (l) => (l || []).some((x) => x.includes("*"));
 const OFF = "-";
 const subsText = (l) => (!l?.length ? "all subtitles offered" : l[0] === OFF ? "no subtitles" : `subtitles ${l.map(pretty).join(", ")}`);
-const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality") + (t.adaptive ? ", adaptive (beta)" : "") + (t.rs_all ? ", every quality for restreamers (beta)" : ""), t.audio?.length ? t.audio.map(pretty).join(", ") : "first audio track", subsText(t.subs)].join(" · ");
+const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality") + (t.adaptive ? ", adaptive (beta)" : "") + (t.rs_all ? ", every quality for restreamers (beta)" : "") + (t.app_all ? ", every quality for apps (beta)" : ""), t.audio?.length ? t.audio.map(pretty).join(", ") : "first audio track", subsText(t.subs)].join(" · ");
 
 function Choice({ on, radio, label, sub, onClick, testid }) {
   return (
@@ -51,6 +51,23 @@ function RsAll({ scan, t, put }) {
           ? "Every quality for restreamers is on, but this source has a single quality: restreamers get that one."
           : "Every quality for restreamers is on, but it works for DASH sources only: restreamers of this source get one quality."}</p>
       {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("rs_all", false)} data-testid="tracks-rsall-off-btn">Turn it off</button>}
+    </div>
+  );
+}
+
+/* Every quality for apps: the lines of the apps set in Settings > Streaming (user agent) get every quality in HLS */
+function AppAll({ scan, t, put }) {
+  const can = scan.kind === "dash" && scan.video.length > 1;
+  if (!can && !t.app_all) return null;
+  return (
+    <div className="space-y-1.5" data-testid="tracks-appall">
+      {can && <Toggle checked={!!t.app_all} onChange={(x) => put("app_all", x)} label="Every quality for apps (beta)" testid="tracks-appall-toggle" />}
+      <p className="text-[11px] text-slate-500" data-testid="tracks-appall-note">{can
+        ? "Beta. A line watching from one of the apps of Settings > Streaming > Apps that get every quality (their user agent) gets every quality of this source in the channel's HLS link (.m3u8), up to the quality chosen here: the app's player picks the quality to its connection (adaptive bitrate). Still one connection. Other apps and the MPEG-TS link keep one quality. The server downloads from the source each quality a viewer plays."
+        : scan.kind === "dash"
+          ? "Every quality for apps is on, but this source has a single quality: apps get that one."
+          : "Every quality for apps is on, but it works for DASH sources only: apps get one quality of this source."}</p>
+      {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("app_all", false)} data-testid="tracks-appall-off-btn">Turn it off</button>}
     </div>
   );
 }
@@ -95,6 +112,7 @@ function ScanChoices({ scan, t, put, toast }) {
       )}
       <Adaptive scan={scan} t={t} put={put} />
       <RsAll scan={scan} t={t} put={put} />
+      <AppAll scan={scan} t={t} put={put} />
       {scan.audio.length > 0 && (
         <Group icon={AudioLines} title="Audio tracks" testid="tracks-audio" note={aNote}>
           {scan.audio.map((x, i) => <Choice key={x.id} on={effA.includes(x.id)} label={x.label} sub={[x.codec, x.kbps ? `${x.kbps} kb/s` : ""].filter(Boolean).join(" · ")} onClick={() => flipA(x.id)} testid={`tracks-audio-${i}`} />)}
@@ -143,6 +161,7 @@ const AUDIO_MODES = [[KEEP, "Don't change"], ["first", "First track only (defaul
 const FORMATS = [["*", "Any format"], ["aac", "AAC"], ["eac3", "E-AC-3 (Dolby)"], ["ac3", "AC-3"], ["mp3", "MP3"]];
 const ADAPTIVE = [[KEEP, "Don't change"], ["on", "On (slow server connection or segments arriving too slowly; DASH or HLS with several qualities)"], ["off", "Off"]];
 const RS_ALL = [[KEEP, "Don't change"], ["on", "On (restreamer lines get every quality in HLS; DASH with several qualities)"], ["off", "Off"]];
+const APP_ALL = [[KEEP, "Don't change"], ["on", "On (the apps of Settings > Streaming get every quality in HLS; DASH with several qualities)"], ["off", "Off"]];
 const SUB_MODES = [[KEEP, "Don't change"], ["default", "Default (all offered)"], ["off", "Off"], ["all", "Every subtitle"], ["rule", "By language…"]];
 const langs = (s) => [...new Set((s || "").toLowerCase().split(/[\s,;]+/).filter((x) => /^[a-z]{2,3}$/.test(x)))];
 const opts = (l) => l.map(([value, label]) => ({ value, label }));
@@ -152,6 +171,7 @@ function bulkSet(f) {
   if (f.video !== KEEP) set.video = f.video;
   if (f.adaptive !== KEEP) set.adaptive = f.adaptive === "on";
   if (f.rsAll !== KEEP) set.rs_all = f.rsAll === "on";
+  if (f.appAll !== KEEP) set.app_all = f.appAll === "on";
   if (f.audio === "first") set.audio = [];
   if (f.audio === "all") set.audio = ["*:*:*"];
   if (f.audio === "rule") set.audio = (langs(f.aLang).length ? langs(f.aLang) : ["*"]).map((l) => `${l}:${f.aFmt}:${f.aAD ? "*" : ""}`);
@@ -164,7 +184,7 @@ function bulkSet(f) {
 
 export function BulkMap({ open, ids, cats, onClose, onDone }) {
   const toast = useToast();
-  const [f, setF] = useState({ scope: "sel", cat: "", video: KEEP, adaptive: KEEP, rsAll: KEEP, audio: KEEP, aLang: "", aFmt: "aac", aAD: false, subs: KEEP, sLang: "" });
+  const [f, setF] = useState({ scope: "sel", cat: "", video: KEEP, adaptive: KEEP, rsAll: KEEP, appAll: KEEP, audio: KEEP, aLang: "", aFmt: "aac", aAD: false, subs: KEEP, sLang: "" });
   const [busy, setBusy] = useState(false);
   const up = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
   const scope = ids.length ? f.scope : "cat";
@@ -187,6 +207,7 @@ export function BulkMap({ open, ids, cats, onClose, onDone }) {
         <Field label="Video quality"><Select value={f.video} onChange={up("video")} data-testid="bulk-map-video" options={opts(QUALITIES)} /></Field>
         <Field label="Adaptive quality (beta)" hint="Keeps the stream from cutting when your server is slow to get the source; not a per-client quality"><Select value={f.adaptive} onChange={up("adaptive")} data-testid="bulk-map-adaptive" options={opts(ADAPTIVE)} /></Field>
         <Field label="Every quality for restreamers (beta)" hint="Restreamer lines get every quality in the HLS link, never above the channel's own"><Select value={f.rsAll} onChange={up("rsAll")} data-testid="bulk-map-rsall" options={opts(RS_ALL)} /></Field>
+        <Field label="Every quality for apps (beta)" hint="The lines of the apps of Settings > Streaming get every quality in the HLS link: their player picks it"><Select value={f.appAll} onChange={up("appAll")} data-testid="bulk-map-appall" options={opts(APP_ALL)} /></Field>
         <Field label="Audio"><Select value={f.audio} onChange={up("audio")} data-testid="bulk-map-audio" options={opts(AUDIO_MODES)} /></Field>
         {f.audio === "rule" && <Field label="Audio format"><Select value={f.aFmt} onChange={up("aFmt")} data-testid="bulk-map-audio-format" options={opts(FORMATS)} /></Field>}
         {f.audio === "rule" && <Field label="Audio languages (empty = any)"><Input value={f.aLang} onChange={up("aLang")} placeholder="fra, eng" data-testid="bulk-map-audio-lang" /></Field>}
@@ -194,7 +215,7 @@ export function BulkMap({ open, ids, cats, onClose, onDone }) {
         <Field label="Subtitles"><Select value={f.subs} onChange={up("subs")} data-testid="bulk-map-subs" options={opts(SUB_MODES)} /></Field>
         {f.subs === "rule" && <Field label="Subtitle languages"><Input value={f.sLang} onChange={up("sLang")} placeholder="fra" data-testid="bulk-map-subs-lang" /></Field>}
       </div>
-      <p className="text-[11px] text-slate-500" data-testid="bulk-map-summary">{Object.keys(set).length ? `Sets ${[set.video !== undefined && (set.video ? `${set.video}p` : "best quality"), set.adaptive !== undefined && `adaptive quality ${set.adaptive ? "on" : "off"}`, set.rs_all !== undefined && `every quality for restreamers ${set.rs_all ? "on" : "off"}`, set.audio && (set.audio.length ? `audio ${set.audio.map(pretty).join(", ")}` : "first audio track"), set.subs && subsText(set.subs)].filter(Boolean).join(" · ")}. ` : "Nothing to change yet. "}A channel without a matching audio track sends its first one; a missing quality uses the closest lower one. Live channels only.</p>
+      <p className="text-[11px] text-slate-500" data-testid="bulk-map-summary">{Object.keys(set).length ? `Sets ${[set.video !== undefined && (set.video ? `${set.video}p` : "best quality"), set.adaptive !== undefined && `adaptive quality ${set.adaptive ? "on" : "off"}`, set.rs_all !== undefined && `every quality for restreamers ${set.rs_all ? "on" : "off"}`, set.app_all !== undefined && `every quality for apps ${set.app_all ? "on" : "off"}`, set.audio && (set.audio.length ? `audio ${set.audio.map(pretty).join(", ")}` : "first audio track"), set.subs && subsText(set.subs)].filter(Boolean).join(" · ")}. ` : "Nothing to change yet. "}A channel without a matching audio track sends its first one; a missing quality uses the closest lower one. Live channels only.</p>
     </Modal>
   );
 }

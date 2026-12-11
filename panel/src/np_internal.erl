@@ -27,7 +27,9 @@
                       %% 1.2.163: logo on the picture, CPU guards
                       <<"logo_max_cores">>, <<"logo_max_height">>, <<"logo_cpu_stop_pct">>,
                       %% 1.6.4: Logs > Client logs (0: the servers send no refused attempts)
-                      <<"keep_client_logs_days">>]).
+                      <<"keep_client_logs_days">>,
+                      %% 1.6.5: the apps (user agent) getting every quality of the channels giving apps every quality
+                      <<"abr_apps">>]).
 
 engine_keys() -> ?ENGINE_KEYS.
 

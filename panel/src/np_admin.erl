@@ -826,7 +826,7 @@ handle(<<"POST">>, [<<"streams">>, <<"map">>], Req, U) ->
     Ids = [I || I <- case maps:get(<<"ids">>, B, []) of L when is_list(L) -> L; _ -> [] end, is_integer(I)],
     Cat = case maps:get(<<"category_id">>, B, null) of C when is_integer(C) -> C; _ -> null end,
     Set = case maps:get(<<"set">>, B, #{}) of M when is_map(M) -> M; _ -> #{} end,
-    Patch = maps:with([K || K <- [<<"video">>, <<"audio">>, <<"subs">>, <<"adaptive">>, <<"rs_all">>], maps:is_key(K, Set)], np_lines:tracks(Set)),
+    Patch = maps:with([K || K <- [<<"video">>, <<"audio">>, <<"subs">>, <<"adaptive">>, <<"rs_all">>, <<"app_all">>], maps:is_key(K, Set)], np_lines:tracks(Set)),
     case {Ids, Cat, map_size(Patch)} of
         {_, _, 0} -> np_util:err(R, 400, <<"Choose what to change">>);
         {[], null, _} -> np_util:err(R, 400, <<"Select channels or a category">>);

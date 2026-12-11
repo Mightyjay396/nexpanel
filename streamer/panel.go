@@ -458,6 +458,7 @@ type Settings struct {
 	RenewVer       map[string]int64 `json:"renewal_card_ver"` // resellers with a renewal card on -> its version
 	MaxVod         int              `json:"max_vod_conns"`
 	ClientLogsDays int              `json:"keep_client_logs_days"` // Logs > Client logs kept that long, 0: none
+	ABRApps        string           `json:"abr_apps"`              // apps (part of the user agent, one per line) getting every quality
 	RsHLS          bool             `json:"disable_hls_allow_restream"`
 	// one IP per line by subnet / only up to N connections, ISP lock switch, allowed countries, hosting / VPN networks blocked
 	SubnetMatch  bool   `json:"ip_subnet_match"`
@@ -553,6 +554,7 @@ func applySettings(s Settings) {
 		set.RsTS, set.RsHLS = s.RsTS, s.RsHLS
 		set.ExpDays, set.MaxVod, set.RenewVer = s.ExpDays, s.MaxVod, s.RenewVer
 		set.ClientLogsDays = max(0, s.ClientLogsDays)
+		set.ABRApps = s.ABRApps
 		set.SubnetMatch, set.No2ndMax, set.IspLock = s.SubnetMatch, max(0, s.No2ndMax), s.IspLock
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.CountryFirst = s.CountryFirst

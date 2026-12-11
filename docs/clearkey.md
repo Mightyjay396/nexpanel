@@ -225,3 +225,12 @@ Per channel, off by default (Live stream › Map), for DASH sources and HLS sour
 - **On the restreamer's NexPanel**, the restreamer turns on Adaptive quality per channel: its NexPanel then asks
   for every quality and switches to the one its own connection carries. A channel without it gets one quality, and
   a backup source with a single quality plays normally.
+- **Every quality for apps (beta)**: for your own player app with adaptive bitrate (ExoPlayer, AVPlayer, hls.js...).
+  In Settings > Streaming > Apps that get every quality, write a part of the app's user agent (one per line, any
+  case, e.g. `MyApp/`). On the DASH channels with "Every quality for apps" on (Edit > Map, or Map for many
+  channels), a line watching from that app gets every quality of the source in the HLS link (`.m3u8`), up to the
+  quality chosen in Map: the app's player picks the quality its connection carries and switches without a gap
+  (every quality is numbered alike). Still one connection per line. Each quality is downloaded and converted once
+  per channel, only while a viewer plays it, and served to every viewer of it. Other apps and the MPEG-TS link keep
+  one quality; another app asking for a quality it was not given gets 404. Load balancers do the same for their
+  viewers.

@@ -551,3 +551,85 @@ func TestRestreamerSwitchDelay(t *testing.T) {
 		t.Fatalf("B: %d quality changes in its output (%d frames), want 2", switches, len(v))
 	}
 }
+
+// getUA: a GET with the app's user agent
+func getUA(t *testing.T, u, ua string) (string, int) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", u, nil)
+	req.Header.Set("User-Agent", ua)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b), resp.StatusCode
+}
+
+// every quality for apps: on a channel with the option on, a line whose user agent has one of Settings' apps (any case)
+// gets the channel's ladder and can play each quality; another app, the option off or no app set keep one quality
+func TestAppQualities(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(s *Settings) { s.ABRApps = "  \nDuckTV/\n" })
+	o := newCencOrigin(t, 4000)
+	lo, _ := cencFixture(t, 400)
+	mid, _ := cencFixture(t, 1500)
+	o.ladder = []*ladderRep{{"l", 400, 640, 360, lo}, {"m", 1500, 960, 540, mid}, {"h", 4000, 1280, 720, o.v}}
+	h := perfChannel(t, o, 9861)
+	waitPlaying(t, h, 30*time.Second)
+	srv := rsServer(t, h, nil)
+	const app, other = "DuckTV/1.0 (Android; TV)", "TiviMate/5.1.6 (Android)"
+	n := func(ua string) int {
+		m, _ := getUA(t, srv.URL+"/nr.m3u8", ua)
+		return strings.Count(m, "#EXT-X-STREAM-INF")
+	}
+	if c := n(app); c != 1 {
+		t.Fatalf("option off: the app gets %d qualities", c)
+	}
+	h.mu.Lock()
+	h.cfg.Tracks.AppAll = true
+	h.mu.Unlock()
+	if c := n(app); c != 3 {
+		t.Fatalf("option on: the app gets %d qualities, want 3", c)
+	}
+	if c := n("ducktv/2.0 (android; mobile)"); c != 3 {
+		t.Fatalf("the app in lower case gets %d qualities", c)
+	}
+	if c := n(other); c != 1 {
+		t.Fatalf("another app gets %d qualities", c)
+	}
+	m, _ := getUA(t, srv.URL+"/nr.m3u8", app)
+	var vars []string
+	for _, l := range strings.Split(m, "\n") {
+		if strings.HasPrefix(l, "/hlsd/") {
+			vars = append(vars, l)
+		}
+	}
+	low := vars[len(vars)-1] // highest first: the 360p one
+	if _, c := getUA(t, srv.URL+low, other); c != 404 {
+		t.Fatalf("another app asking the 360p quality: %d", c)
+	}
+	var pl string
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		pl, _ = getUA(t, srv.URL+low, app)
+		if len(segRe.FindAllStringSubmatch(pl, -1)) >= 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	s := segRe.FindAllStringSubmatch(pl, -1)
+	if len(s) < 2 {
+		t.Fatalf("360p playlist after 20 s:\n%s", pl)
+	}
+	b, c := getUA(t, srv.URL+"/hlsd/nrtok/"+s[len(s)-1][0], app)
+	if c != 200 || len(b) == 0 || b[0] != 0x47 {
+		t.Fatalf("360p segment for the app: %d (%d B)", c, len(b))
+	}
+	testSettings(t, func(s *Settings) { s.ABRApps = "" })
+	if c := n(app); c != 1 {
+		t.Fatalf("no app set: the app gets %d qualities", c)
+	}
+}

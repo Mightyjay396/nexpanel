@@ -21,10 +21,11 @@ type trackSel struct {
 	Subs     []string `json:"subs"`
 	Adaptive bool     `json:"adaptive"` // several qualities: lower quality while the source cannot keep up (abr.go, hlsabr.go)
 	RsAll    bool     `json:"rs_all"`   // DASH: restreamer lines get every quality in HLS, up to the channel's own (dashhls.go)
+	AppAll   bool     `json:"app_all"`  // DASH: lines of the admin's apps (Settings: user agent) get every quality in HLS too
 }
 
 func (a trackSel) same(b trackSel) bool {
-	return a.Video == b.Video && a.Adaptive == b.Adaptive && a.RsAll == b.RsAll && strings.Join(a.Audio, "\n") == strings.Join(b.Audio, "\n") && strings.Join(a.Subs, "\n") == strings.Join(b.Subs, "\n")
+	return a.Video == b.Video && a.Adaptive == b.Adaptive && a.RsAll == b.RsAll && a.AppAll == b.AppAll && strings.Join(a.Audio, "\n") == strings.Join(b.Audio, "\n") && strings.Join(a.Subs, "\n") == strings.Join(b.Subs, "\n")
 }
 
 func codecFam(c string) string {

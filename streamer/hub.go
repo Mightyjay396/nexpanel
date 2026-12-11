@@ -305,8 +305,8 @@ func (h *Hub) setCfg(c Content) bool {
 	defer h.mu.Unlock()
 	changed := cfgDiffers(c, h.cfg)
 	only := c
-	only.Tracks.Video, only.Tracks.Adaptive, only.Tracks.RsAll = h.cfg.Tracks.Video, h.cfg.Tracks.Adaptive, h.cfg.Tracks.RsAll
-	live := changed && !cfgDiffers(only, h.cfg) // only the video quality / adaptive quality / restreamer qualities changed
+	only.Tracks.Video, only.Tracks.Adaptive, only.Tracks.RsAll, only.Tracks.AppAll = h.cfg.Tracks.Video, h.cfg.Tracks.Adaptive, h.cfg.Tracks.RsAll, h.cfg.Tracks.AppAll
+	live := changed && !cfgDiffers(only, h.cfg) // only the video quality / adaptive quality / restreamer or app qualities changed
 	old := h.cfg.Tracks
 	h.cfg = c
 	if !live {
@@ -317,6 +317,9 @@ func (h *Hub) setCfg(c Content) bool {
 	}
 	if c.Tracks.RsAll != old.RsAll {
 		streamEvent(h.id, "info", "every quality for restreamers "+map[bool]string{true: "on", false: "off"}[c.Tracks.RsAll])
+	}
+	if c.Tracks.AppAll != old.AppAll {
+		streamEvent(h.id, "info", "every quality for apps "+map[bool]string{true: "on", false: "off"}[c.Tracks.AppAll])
 	}
 	if c.Tracks.Video == old.Video {
 		return false

@@ -174,9 +174,25 @@ func browserAudio(codecs string) bool {
 // hdrQualities: a restreamer's NexPanel with adaptive quality on asks a channel's HLS for every quality ("all")
 const hdrQualities = "X-NexPanel-Qualities"
 
-// everyQuality: a restreamer line asking for every quality, on a channel giving them (beta)
+// everyQuality: a restreamer line asking for every quality, on a channel giving them (beta); or a line of one of the
+// admin's apps (its user agent) on a channel giving apps every quality: the app's player picks the quality (ABR)
 func everyQuality(r *http.Request, res *AuthResult, h *Hub) bool {
-	return res.Restreamer && h.rsAll() && r.Header.Get(hdrQualities) == "all"
+	return res.Restreamer && h.rsAll() && r.Header.Get(hdrQualities) == "all" || !res.Preview && appQualities(r, h)
+}
+
+// appQualities: the request comes from one of the apps of Settings > Streaming (a part of its user agent, one per
+// line, any case) on a channel giving apps every quality
+func appQualities(r *http.Request, h *Hub) bool {
+	if h == nil || !h.appAll() {
+		return false
+	}
+	ua := strings.ToLower(r.UserAgent())
+	for _, p := range strings.Split(cfg().ABRApps, "\n") {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" && strings.Contains(ua, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // serveDashMaster: the HLS master of a DASH channel; rs: a restreamer line of a channel giving it every quality (each
@@ -316,7 +332,7 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 		http.NotFound(w, r)
 		return
 	}
-	sl, ok := ds.slotFor(strings.TrimSuffix(p[2], ".m3u8"), s.c.rs && h != nil && h.rsAll())
+	sl, ok := ds.slotFor(strings.TrimSuffix(p[2], ".m3u8"), s.c.rs && h != nil && h.rsAll() || appQualities(r, h))
 	if !ok {
 		if toPeer {
 			proxyToPeer(w, r)

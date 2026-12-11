@@ -783,6 +783,13 @@ func (h *Hub) rsAll() bool {
 	return h.cfg.Tracks.RsAll
 }
 
+// appAll: every quality for apps (the channel's option)
+func (h *Hub) appAll() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cfg.Tracks.AppAll
+}
+
 func (h *Hub) adaptiveOn() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
