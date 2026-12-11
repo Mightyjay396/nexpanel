@@ -73,8 +73,10 @@ func setProxies(raw json.RawMessage) {
 		GwPub string   `json:"gw_pub"`
 		Fw    []string `json:"fw"`
 		Ports *struct {
-			HTTP  int `json:"http"`
-			HTTPS int `json:"https"`
+			HTTP       int   `json:"http"`
+			HTTPS      int   `json:"https"`
+			ExtraHTTP  []int `json:"extra_http"`
+			ExtraHTTPS []int `json:"extra_https"`
 		} `json:"ports"`
 		Panel string   `json:"panel"`
 		Exit  string   `json:"exit"`
@@ -84,8 +86,8 @@ func setProxies(raw json.RawMessage) {
 		return
 	}
 	if v.Ports != nil {
-		go applyPorts(v.Ports.HTTP, v.Ports.HTTPS)
-		go applyEdgeFirewall(v.Fw, []int{v.Ports.HTTP, v.Ports.HTTPS})
+		go applyPorts(v.Ports.HTTP, v.Ports.HTTPS, v.Ports.ExtraHTTP, v.Ports.ExtraHTTPS)
+		go applyEdgeFirewall(v.Fw, append([]int{v.Ports.HTTP, v.Ports.HTTPS}, append(v.Ports.ExtraHTTP, v.Ports.ExtraHTTPS...)...))
 	}
 	setGatewayKey(v.GwPub)
 	movePanel(v.Panel)

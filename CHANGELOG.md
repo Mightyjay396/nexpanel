@@ -3,6 +3,26 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.7
+
+### Added
+- **Several ports per server** (#15): Edit server > Extra HTTP ports / Extra HTTPS ports (up to 10 each, separated by
+  commas) on the main server and the load balancers. The server answers on them like on its main ports (HTTPS ones once
+  an SSL certificate is installed); playlists and the player API keep giving the main ports. A new port opens at once,
+  a removed one stops taking new connections and viewers already watching keep playing; the ports are kept across
+  engine updates and restarts, opened in the load balancer's firewall (ufw, when active) and closed to the public with
+  the other edge ports on a load balancer behind gateways. Edit server shows each extra port open or not.
+- **Panel ports** (#15): Edit main server > Admin & reseller panel > Only on the ports picked below. The panel pages and
+  the admin, reseller and login API answer only on these ports; the other ports serve the viewers only (streams, apps,
+  playlists, guide, MAG, Enigma2, the XC-compatible APIs). While none of the picked ports is open, every port shows the
+  panel, so a busy or closed port never locks the admins out.
+- **Clear client logs** (#17): Logs > Client logs > Clear logs deletes every entry, or only the entries the search and
+  filters show ("Delete these entries"), after a confirmation; also in Quick Tools > Logs > Clear client logs. Each
+  clear is written to the activity log.
+- **Mass Edit > Episodes lists every episode** at once, the newest first, with filters: series (then season),
+  category of the series (main or extra), bouquet (or in no bouquet), server, container and enabled. "Everything
+  matching the filters" takes them all, on every page.
+
 ## 1.6.6
 
 ### Fixed

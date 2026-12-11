@@ -155,9 +155,10 @@ function useItems(kind) {
   const [data, setData] = useState({ total: 0, rows: [] });
   const [loading, setLoading] = useState(false);
   const load = useCallback(() => {
-    if (kind === "episodes" && !filter.series_id) { setData({ total: 0, rows: [] }); return; }
     setLoading(true);
-    api(`/admin/${kind}`, { query: { ...withLive(kind, filter), page, per_page: per } }).then(setData).catch(() => setData({ total: 0, rows: [] })).finally(() => setLoading(false));
+    // every episode of every series, the newest first; a series picked: its seasons in order
+    const sort = kind === "episodes" && !filter.series_id ? { sort: "id", dir: "desc" } : {};
+    api(`/admin/${kind}`, { query: { ...withLive(kind, filter), ...sort, page, per_page: per } }).then(setData).catch(() => setData({ total: 0, rows: [] })).finally(() => setLoading(false));
   }, [kind, filter, page, per]);
   useEffect(load, [load]);
   useEffect(() => {
@@ -166,7 +167,7 @@ function useItems(kind) {
     return () => clearTimeout(t);
   }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setSel([]); }, [filter]);
-  const setF = (k, v) => { setFilter((f) => ({ ...f, [k]: v })); setPage(1); };
+  const setF = (k, v) => { setFilter((f) => ({ ...f, ...(typeof k === "object" ? k : { [k]: v }) })); setPage(1); };
   const count = all ? data.total : sel.length;
   const target = all ? { all: true, filter: withLive(kind, filter) } : { ids: sel };
   return { q, setQ, filter, setF, page, setPage, per, setPer, sel, setSel, all, setAll, data, loading, load, count, target };
@@ -192,7 +193,8 @@ function StepItems({ kind, it, lookups }) {
         <div className="flex flex-wrap gap-2">
           <div className="relative w-56"><Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
             <Input className="pl-8" placeholder="Search" value={it.q} onChange={(e) => it.setQ(e.target.value)} data-testid="mass-search" /></div>
-          {K.series && <LookupSelect className="w-64" endpoint="/admin/series" placeholder="Pick a series" value={it.filter.series_id || ""} onChange={(x) => it.setF("series_id", x)} testid="mass-filter-series" />}
+          {K.series && <LookupSelect className="w-64" endpoint="/admin/series" placeholder="All series" value={it.filter.series_id || ""} onChange={(x) => it.setF({ series_id: x, season: "" })} testid="mass-filter-series" />}
+          {K.series && it.filter.series_id && <Input type="number" min="0" className="w-28" placeholder="Any season" value={it.filter.season || ""} onChange={(e) => it.setF("season", e.target.value)} data-testid="mass-filter-season" />}
           {K.filters(lookups).map(([k, label, options]) => (
             <div key={k} className="w-44"><Select value={it.filter[k] || ""} placeholder={label} options={options} onChange={(e) => it.setF(k, e.target.value)} data-testid={`mass-filter-${k}`} /></div>
           ))}
@@ -203,7 +205,6 @@ function StepItems({ kind, it, lookups }) {
         {it.all && <span className="text-slate-500">including the ones on other pages</span>}
         {!it.all && it.sel.length > 0 && <span className="text-slate-500">kept when you change page</span>}
         {!it.all && it.sel.length > 0 && <button className="text-slate-400 hover:text-slate-200 inline-flex items-center gap-1" onClick={() => it.setSel([])} data-testid="mass-clear-selection"><X className="w-3 h-3" />Clear</button>}
-        {kind === "episodes" && !it.filter.series_id && <span className="text-amber-300">Pick a series to list its episodes</span>}
       </div>
       <DataTable rows={it.data.rows} columns={cols} sel={it.all ? undefined : it.sel} setSel={it.all ? undefined : pageSel(it.sel, it.data.rows, it.setSel)} loading={it.loading} testid="mass-table" />
       <Pager total={it.data.total} page={it.page} per={it.per} setPage={it.setPage} setPer={it.setPer} testid="mass-table" sizes={MASS_SIZES} />

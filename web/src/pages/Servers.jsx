@@ -375,6 +375,44 @@ function PortFields({ f, setF, proxy, prefix, hint }) {
   </>;
 }
 
+const toPorts = (txt) => String(txt || "").split(/[\s,;]+/).filter(Boolean).map(Number);
+
+// Extra HTTP / HTTPS ports and, on the main server, the ports of the admin & reseller panel (GitHub #15)
+function ExtraPortFields({ f, setF, server, live }) {
+  const main = server.role === "main";
+  const open = (k, p) => (live?.ports?.[k] || []).includes(p);
+  const state = (k, txt) => toPorts(txt).filter((p) => p > 0 && (server[`${k}_ports`] || []).includes(p)).map((p) => (
+    <span key={p} data-testid={`edit-srv-${k}-state-${p}`} className={cx("px-1.5 py-0.5 rounded text-[10px] font-mono", open(k, p) ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300")}>
+      {p} {open(k, p) ? "open" : k === "extra_https" && !live?.ports?.https ? "waits for SSL" : "not open"}</span>));
+  const all = [[f.http_port, "HTTP"], [f.https_port, "HTTPS"], ...toPorts(f.extra_http).map((p) => [p, "HTTP"]), ...toPorts(f.extra_https).map((p) => [p, "HTTPS"])]
+    .filter(([p]) => Number.isInteger(p) && p > 0);
+  const pp = f.panel_ports || [];
+  return (
+    <div className="sm:col-span-2 grid sm:grid-cols-2 gap-3" data-testid="edit-srv-extra-ports">
+      <Field label="Extra HTTP ports" hint="More ports viewers and apps can use, separated by commas (e.g. 8080, 8000). Playlists keep giving the main port">
+        <Input data-testid="edit-srv-extra-http-input" value={f.extra_http || ""} placeholder="8080, 8000" onChange={(e) => setF({ ...f, extra_http: e.target.value })} />
+        <div className="flex flex-wrap gap-1 mt-1">{state("extra_http", f.extra_http)}</div>
+      </Field>
+      <Field label="Extra HTTPS ports" hint="Same, over HTTPS once an SSL certificate is installed (e.g. 8443)">
+        <Input data-testid="edit-srv-extra-https-input" value={f.extra_https || ""} placeholder="8443" onChange={(e) => setF({ ...f, extra_https: e.target.value })} />
+        <div className="flex flex-wrap gap-1 mt-1">{state("extra_https", f.extra_https)}</div>
+      </Field>
+      {main && <div className="sm:col-span-2 space-y-1.5" data-testid="edit-srv-panel-ports">
+        <div className="text-xs font-semibold text-slate-200">Admin & reseller panel</div>
+        <Select data-testid="edit-srv-panel-mode-select" value={f.panel_mode || "all"} onChange={(e) => setF({ ...f, panel_mode: e.target.value })}
+          options={[{ value: "all", label: "On every port" }, { value: "ports", label: "Only on the ports picked below" }]} />
+        {f.panel_mode === "ports" && <>
+          <div className="flex flex-wrap gap-1.5">{all.map(([p, k]) => { const on = pp.includes(p); return (
+            <button type="button" key={`${k}${p}`} data-testid={`edit-srv-panel-port-${p}`} onClick={() => setF({ ...f, panel_ports: on ? pp.filter((x) => x !== p) : [...pp, p] })}
+              className={cx("px-2 py-0.5 rounded text-[11px] font-mono border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{p} · {k}</button>); })}</div>
+          <p className="text-[11px] text-slate-500">The panel pages and the admin & reseller API answer only on these ports; the other ports serve the viewers only (streams, apps, playlists, MAG). While none of these ports is open, every port shows the panel, so you are never locked out.</p>
+          {!pp.length && <p className="text-[11px] text-amber-300" data-testid="edit-srv-panel-ports-none">Pick at least one port, or choose “On every port”.</p>}
+        </>}
+      </div>}
+    </div>
+  );
+}
+
 // the panel follows the main server to its new port once that port answers
 async function followMain(port, toast) {
   const url = `${window.location.protocol}//${window.location.hostname}:${port}`;
@@ -504,7 +542,9 @@ function EditServer({ server, startTab, onClose, onSaved, reload, rows = [] }) {
     if (!server) return;
     const lb = server.role === "proxy" ? { parent_ids: server.parent_ids || [], exit_proxy_id: server.exit_proxy_id || 0 }
       : { net_speed_mbps: server.net_speed_mbps ?? 0, private_ip: server.private_ip || "", timeshift_only: !!server.timeshift_only, geoip_enabled: !!server.geoip_enabled, geoip_mode: server.geoip_mode || "high_priority", geoip_cc: (server.geoip_countries || []).join(", ") };
-    setF({ name: server.name, max_clients: server.max_clients, enabled: server.enabled, notes: server.notes, ip: server.ip, enable_proxy: !!server.enable_proxy, http_port: server.http_port, https_port: server.https_port, ...lb });
+    const px = server.role === "proxy" ? {} : { extra_http: (server.extra_http_ports || []).join(", "), extra_https: (server.extra_https_ports || []).join(", "),
+      panel_mode: (server.panel_ports || []).length ? "ports" : "all", panel_ports: server.panel_ports || [] };
+    setF({ name: server.name, max_clients: server.max_clients, enabled: server.enabled, notes: server.notes, ip: server.ip, enable_proxy: !!server.enable_proxy, http_port: server.http_port, https_port: server.https_port, ...lb, ...px });
   }, [server]);
   const mine = server ? proxiesOf(rows, server.id) : [];
   const hasDomains = !!server && server.role !== "proxy";
@@ -540,7 +580,12 @@ function EditServer({ server, startTab, onClose, onSaved, reload, rows = [] }) {
   useEffect(() => { if (server?.role === "proxy") api("/admin/proxies", { query: { per_page: 500 } }).then((d) => setExits(d.rows)).catch(() => setExits([])); }, [server]);
   const save = async () => {
     try {
-      const { geoip_cc, ...body } = f;
+      const { geoip_cc, extra_http, extra_https, panel_mode, panel_ports, ...body } = f;
+      if (server.role !== "proxy") { body.extra_http_ports = toPorts(extra_http); body.extra_https_ports = toPorts(extra_https); }
+      if (server.role === "main") {
+        if (panel_mode === "ports" && !panel_ports.length) { toast("Admin & reseller panel: pick at least one port", "err"); return; }
+        body.panel_ports = panel_mode === "ports" ? panel_ports : [];
+      }
       if (geoip_cc !== undefined && f.geoip_enabled) body.geoip_countries = geoip_cc.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
       const items = list.map((d, i) => ({ ...d, playlist: i === 0 || d.playlist }));
       if (doms && JSON.stringify(items) !== JSON.stringify(asItems(doms.rows))) await api(`/admin/servers/${server.id}/domains`, { method: "PUT", body: { domains: items } });
@@ -550,7 +595,13 @@ function EditServer({ server, startTab, onClose, onSaved, reload, rows = [] }) {
       const tls = window.location.protocol === "https:";
       const [next, prev] = tls ? [f.https_port, server.https_port] : [f.http_port, server.http_port];
       const here = Number(window.location.port || (tls ? 443 : 80));
-      if (server.role === "main" && next !== prev && here === prev) { toast(`The panel moves to port ${next}`); followMain(next, toast); }
+      if (server.role === "main" && next !== prev && here === prev) { toast(`The panel moves to port ${next}`); followMain(next, toast); return; }
+      // this port no longer shows the panel: go to a panel port of the same kind (HTTP / HTTPS)
+      const pp = body.panel_ports || [];
+      if (server.role === "main" && pp.length && !pp.includes(here)) {
+        const same = pp.filter((p) => (tls ? [f.https_port, ...body.extra_https_ports] : [f.http_port, ...body.extra_http_ports]).includes(p));
+        if (same.length) { toast(`The panel moves to port ${same[0]}`); followMain(same[0], toast); } else toast(`This port no longer shows the panel: open it on port ${pp[0]}`);
+      }
     } catch (e) { toast(e.message, "err"); }
   };
   return (
@@ -567,6 +618,7 @@ function EditServer({ server, startTab, onClose, onSaved, reload, rows = [] }) {
           <Field label="Max viewers" hint="0 = no limit"><Input data-testid="edit-srv-max-input" type="number" value={f.max_clients ?? 0} onChange={(e) => setF({ ...f, max_clients: Number(e.target.value) })} /></Field>
           {server.role === "main" && <Field label="Public IP" className="sm:col-span-2" hint="Address the load balancers use to reach this server"><Input data-testid="edit-srv-ip-input" value={f.ip || ""} onChange={(e) => setF({ ...f, ip: e.target.value.trim() })} /></Field>}
           <PortFields f={f} setF={setF} proxy={server.role === "proxy"} prefix="edit-srv" />
+          {server.role !== "proxy" && <ExtraPortFields f={f} setF={setF} server={server} live={cur?.live} />}
           <p className="sm:col-span-2 text-[11px] text-slate-500" data-testid="edit-srv-port-help">Ports are set per server. A new port opens at once and viewers already watching stay connected. {PORT_HELP[server.role] || ""} Ports below 1024 (80, 443) are allowed.</p>
           {server.role !== "main" && <div className="sm:col-span-2"><Toggle testid="edit-srv-enabled-toggle" checked={!!f.enabled} onChange={(x) => setF({ ...f, enabled: x })} label="Receives viewers" /></div>}
           {server.role === "proxy" && (

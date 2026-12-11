@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +134,76 @@ func TestACMERootXCLeftover(t *testing.T) {
 	t.Setenv("NP_ACME_WEBROOT", "/var/lib/x")
 	if r := challengeRoot(80); r != "/var/lib/x" {
 		t.Fatalf("main server: want NP_ACME_WEBROOT, got %q", r)
+	}
+}
+
+// GitHub #15: extra ports answer like the main one, a dropped one closes, a port can move from the extras to the main
+func TestExtraPorts(t *testing.T) {
+	t.Setenv("NP_ARCHIVE_DIR", t.TempDir()+"/archive")
+	srv := newEdgeServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	base := &portListener{name: "edge", ready: true, srv: srv}
+	g := &portGroup{base: base, ls: map[int]*portListener{}}
+	get := func(p int) string {
+		c := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+		r, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/", p))
+		if err != nil {
+			return ""
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		return string(b)
+	}
+	m, a, b := freePort(t), freePort(t), freePort(t)
+	base.set(m)
+	g.add([]int{a, b})
+	if get(m) != "ok" || get(a) != "ok" || get(b) != "ok" {
+		t.Fatal("main and extra ports must all answer")
+	}
+	if open, errs := g.open(); len(open) != 2 || len(errs) != 0 {
+		t.Fatalf("open %v errs %v", open, errs)
+	}
+	busy, _ := net.Listen("tcp", ":0")
+	defer busy.Close()
+	bp := busy.Addr().(*net.TCPAddr).Port
+	g.add([]int{bp})
+	if _, errs := g.open(); len(errs) != 1 || !strings.Contains(errs[0], "already used") {
+		t.Fatalf("busy extra port must report its error: %v", errs)
+	}
+	// b becomes the main port, m leaves: same order as applyPorts
+	g.drop([]int{a})
+	base.set(b)
+	if get(b) != "ok" || get(a) != "ok" {
+		t.Fatal("moved port must answer")
+	}
+	if get(m) == "ok" {
+		t.Fatal("old main port still answers")
+	}
+	if s := g.saved(); len(s) != 1 || s[0] != a {
+		t.Fatalf("saved extras %v", s)
+	}
+	g.drop(nil)
+	if get(a) == "ok" {
+		t.Fatal("dropped extra port still answers")
+	}
+	base.set(0)
+}
+
+// the extra ports are handed over to the next engine with the main ones (same names listenTCP looks for)
+func TestExtraPortsHandedOver(t *testing.T) {
+	t.Setenv("NP_ARCHIVE_DIR", t.TempDir()+"/archive")
+	p := freePort(t)
+	edgeHTTP.mu.Lock()
+	old := edgeHTTP.srv
+	edgeHTTP.srv = newEdgeServer(http.NotFoundHandler())
+	edgeHTTP.mu.Unlock()
+	defer func() { edgeHTTP.mu.Lock(); edgeHTTP.srv = old; edgeHTTP.mu.Unlock() }()
+	extraHTTP.add([]int{p})
+	defer extraHTTP.drop(nil)
+	files, names := listenerFiles()
+	for _, f := range files {
+		f.Close()
+	}
+	if !slices.Contains(names, fmt.Sprintf("edge@:%d", p)) {
+		t.Fatalf("extra port not handed over: %v", names)
 	}
 }

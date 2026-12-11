@@ -19,6 +19,11 @@ server on its HTTP port, and the main server must reach the new server's SSH por
   automatic full resync), so it authorizes viewers locally and keeps serving known lines if the main server is down.
 - SSL per load balancer: free `<ip>.sslip.io` name or your domain, Let's Encrypt certificate obtained by the engine.
 - Update / reinstall / uninstall from the Servers page, or every server one by one from the Updates page.
+- **Ports (1.6.7+)**: Edit server sets the HTTP and HTTPS ports, plus up to 10 **extra HTTP ports** and 10 **extra
+  HTTPS ports** where the server answers too (e.g. 8080 for viewers whose provider blocks port 80). Playlists keep
+  giving the main ports. On the main server, **Admin & reseller panel > Only on the ports picked below** keeps the panel
+  pages and the admin / reseller / login API on those ports only (for example an extra port reserved for the panel),
+  while the other ports serve the viewers only. While none of the picked ports is open, every port shows the panel.
 - Encrypted link (1.2.104+): everything the main server and a load balancer exchange goes over TLS 1.3 on the same
   HTTP port, each side pinned to the other's certificate (`/var/lib/nexpanel/link` on the main server,
   `/var/lib/nexlb/link` on the load balancer, written over SSH at install / update). The Servers page shows

@@ -30,7 +30,11 @@ route(<<"/api/v1/", _/binary>>, Req) -> np_xaapi:handle(Req);
 route(<<"/api/", R/binary>> = P, Req) ->
     case np_o11api:is_route(R) of
         true -> np_o11api:handle(Req);
-        false -> np_api:handle(cowboy_req:method(Req), split(P), Req)
+        false ->
+            case lists:member(hd(binary:split(R, <<"/">>)), [<<"auth">>, <<"admin">>, <<"reseller">>]) andalso not np_cluster:panel_port_ok(Req) of
+                true -> np_util:err(Req, 404, <<"Not found">>);
+                false -> np_api:handle(cowboy_req:method(Req), split(P), Req)
+            end
     end;
 route(<<"/internal/", _/binary>> = P, Req) -> np_internal:handle(split(P), Req);
 route(<<"/player_api.php">>, Req) -> np_xtream:player_api(Req);
@@ -68,10 +72,12 @@ route(P, Req) ->
         R -> R
     end.
 
+%% the panel's page: not on the main server's viewer-only ports (Edit server > Panel ports)
 panel(P, Req) ->
-    case np_access:enforced() of
-        false -> index(Req, <<>>);
-        true ->
+    case {np_cluster:panel_port_ok(Req), np_access:enforced()} of
+        {false, _} -> not_found(Req);
+        {true, false} -> index(Req, <<>>);
+        {true, true} ->
             %% like XC_VM: without a valid access code the panel does not exist
             case split(P) of
                 [Code | _] ->

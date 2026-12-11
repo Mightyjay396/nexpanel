@@ -200,6 +200,11 @@ func panelProxy(pu *url.URL) *httputil.ReverseProxy {
 		r.Header.Set("X-Forwarded-Host", host)
 		r.Header.Set("X-Forwarded-Proto", proto)
 		r.Header.Set("X-Np-From", strconv.FormatInt(nodeID, 10)) // the server the request came to (Logs > Client logs)
+		// the port it came to: the admin & reseller panel may answer only on some ports (Edit server > Panel ports)
+		r.Header.Del("X-Np-Port")
+		if a, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok {
+			r.Header.Set("X-Np-Port", strconv.Itoa(a.Port))
+		}
 		if !strings.HasPrefix(r.URL.Path, "/internal/") {
 			r.Header.Del("X-Np-Key")
 		}

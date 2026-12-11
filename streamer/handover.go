@@ -355,7 +355,7 @@ func listenerFiles() ([]*os.File, []string) {
 			}
 		}
 	}
-	for _, p := range []*portListener{edgeHTTP, edgeTLS} {
+	for _, p := range allListeners() {
 		p.mu.Lock()
 		if p.ln != nil {
 			add(p.name+"@:"+strconv.Itoa(p.port), p.ln)
@@ -531,7 +531,7 @@ func markSessionsMoved(toks []string) {
 }
 
 func stopListening() {
-	for _, p := range []*portListener{edgeHTTP, edgeTLS} {
+	for _, p := range allListeners() {
 		p.mu.Lock()
 		if p.ln != nil {
 			p.ln.Close()
@@ -866,7 +866,7 @@ func finishDrain() {
 	connMu.Unlock()
 	log.Printf("handover: drain time over, closing the %d remaining viewers (their players reconnect to the new engine)", n)
 	hlsDropKilled()
-	for _, p := range []*portListener{edgeHTTP, edgeTLS} {
+	for _, p := range allListeners() {
 		if p.srv != nil {
 			p.srv.Close()
 		}

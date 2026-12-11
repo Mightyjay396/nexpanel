@@ -11,7 +11,7 @@
                <<"unblock_trial_lines">>, <<"flush_ip_locks">>, <<"flush_ua_locks">>, <<"flush_country_locks">>, <<"kill_all_connections">>,
                <<"remove_expired_devices">>, <<"remove_trial_devices">>, <<"flush_device_locks">>,
                <<"clear_activity_logs">>, <<"clear_stream_logs">>, <<"clear_connection_history">>, <<"clear_watch_logs">>,
-               <<"clear_resale_alerts">>, <<"clear_login_flood">>,
+               <<"clear_client_logs">>, <<"clear_resale_alerts">>, <<"clear_login_flood">>,
                <<"flush_blocked_ips">>, <<"flush_blocked_uas">>, <<"flush_blocked_asns">>, <<"flush_blocked_countries">>,
                <<"force_epg_update">>, <<"clear_cache">>, <<"push_settings">>, <<"cleanup_database">>,
                <<"anti_block_on">>, <<"anti_block_off">>]).
@@ -131,6 +131,7 @@ tool(<<"flush_device_locks">>) -> N = q("UPDATE devices SET lock_device = false 
 tool(<<"clear_activity_logs">>) -> N = q("DELETE FROM activity_log", []), ok(N, [n(N), " activity log entries deleted"]);
 tool(<<"clear_stream_logs">>) -> N = q("DELETE FROM stream_log", []), ok(N, [n(N), " stream log entries deleted"]);
 tool(<<"clear_connection_history">>) -> N = q("DELETE FROM connection_log", []), ok(N, [n(N), " connection history entries deleted"]);
+tool(<<"clear_client_logs">>) -> N = q("DELETE FROM client_logs", []), ok(N, [n(N), " client log entries deleted"]);
 tool(<<"clear_watch_logs">>) -> N = q("DELETE FROM watch_logs", []), ok(N, [n(N), " watch folder log entries deleted"]);
 tool(<<"clear_resale_alerts">>) -> N = q("DELETE FROM resale_alerts", []), ok(N, [n(N), " resale alert(s) deleted"]);
 tool(<<"clear_login_flood">>) ->

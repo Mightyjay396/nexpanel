@@ -1518,3 +1518,6 @@ CREATE INDEX IF NOT EXISTS client_logs_reason ON client_logs(reason, id DESC);
 INSERT INTO settings(key, value) VALUES ('keep_client_logs_days', '30') ON CONFLICT (key) DO NOTHING;
 -- 1.6.5: apps (a part of their user agent, one per line) getting every quality on the channels giving apps every quality
 INSERT INTO settings(key, value) VALUES ('abr_apps', '""') ON CONFLICT (key) DO NOTHING;
+-- 1.6.7 (GitHub #15): extra HTTP / HTTPS ports per server, and the ports of the main server the admin & reseller panel answers on (empty = every port)
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS extra_http_ports int[] NOT NULL DEFAULT '{}',
+  ADD COLUMN IF NOT EXISTS extra_https_ports int[] NOT NULL DEFAULT '{}', ADD COLUMN IF NOT EXISTS panel_ports int[] NOT NULL DEFAULT '{}';

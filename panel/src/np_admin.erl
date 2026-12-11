@@ -252,7 +252,11 @@ handle(<<"PUT">>, [<<"servers">>, Id], Req, U) ->
     case {server_ports(I, B), lb_fields(B)} of
         {{error, PM}, _} -> np_util:err(R, 400, PM);
         {_, {error, LM}} -> np_util:err(R, 400, LM);
-        {Ports, ok} -> update_server(I, B, Ports, R, U)
+        {Ports, ok} ->
+            case port_lists(I, B, Ports) of
+                {error, XM} -> np_util:err(R, 400, XM);
+                Lists -> update_server(I, B, Ports, Lists, R, U)
+            end
     end;
 handle(<<"POST">>, [<<"servers">>, Id, <<"install">>], Req, U) ->
     {B, R} = np_util:body(Req),
@@ -820,6 +824,7 @@ handle(<<"PUT">>, [<<"security">>, <<"settings">>], Req, U) ->
     end;
 handle(<<"GET">>, [<<"logs">>, <<"meta">>], Req, _U) -> np_util:ok(Req, logs_meta(none));
 handle(<<"GET">>, [<<"logs">>, Kind], Req, _U) -> logs(Kind, Req);
+handle(<<"POST">>, [<<"logs">>, <<"clients">>, <<"clear">>], Req, U) -> clear_client_logs(Req, U);
 %% Map for many channels: same quality / audio / subtitle choice (rules like "*:aac:" fit every channel); only the parts sent change
 handle(<<"POST">>, [<<"streams">>, <<"map">>], Req, U) ->
     {B, R} = np_util:body(Req),
@@ -1593,9 +1598,25 @@ bulk(Res, Req, U) ->
 %% logs with XUI filters: dates (from / to, YYYY-MM-DD), user, line, stream, server, action; Scope = reseller branch
 logs(Kind, Req) -> logs(Kind, Req, none).
 logs(Kind, Req, Scope) ->
-    Qs = np_util:qs(Req),
     Per = min(max(np_util:int(np_util:qv(Req, <<"per_page">>), 100), 1), 500),
     Off = (max(np_util:int(np_util:qv(Req, <<"page">>), 1), 1) - 1) * Per,
+    {From, Cols, W, P} = logs_where(Kind, np_util:qs(Req), Scope),
+    N = length(P),
+    Sql = ["SELECT json_build_object('total', (SELECT count(*) FROM ", From, " WHERE ", W, "), 'rows', coalesce((SELECT json_agg(y) FROM (SELECT ", Cols, " FROM ", From,
+           " WHERE ", W, " ORDER BY x.id DESC LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") y), '[]'))"],
+    {ok, J} = np_db:json(iolist_to_binary(Sql), P ++ [Per, Off]),
+    np_util:ok(Req, J).
+
+%% Logs > Client logs > Clear (GitHub #17): the entries the search and filters show, every entry without any
+clear_client_logs(Req, U) ->
+    {B, R} = np_util:body(Req),
+    Qs = maps:from_list([{K, np_util:bin(V)} || {K, V} <- maps:to_list(B), is_binary(V) orelse is_integer(V), V =/= <<>>]),
+    {_, _, W, P} = logs_where(<<"clients">>, Qs, none),
+    {ok, N} = np_db:q(iolist_to_binary(["DELETE FROM client_logs x WHERE ", W]), P),
+    np_log:act(U, np_util:ip(R), <<"clear">>, <<"client_logs">>, null, #{<<"deleted">> => N, <<"filters">> => Qs}),
+    np_util:ok(R, #{<<"deleted">> => N}).
+
+logs_where(Kind, Qs, Scope) ->
     G = fun(K) -> case maps:get(K, Qs, <<>>) of V when is_binary(V) -> V; _ -> <<>> end end,
     Date = fun(V) -> case re:run(V, "^\\d{4}-\\d{2}-\\d{2}$") of {match, _} -> V; _ -> <<>> end end,
     Like = <<"%", (G(<<"q">>))/binary, "%">>,
@@ -1632,11 +1653,7 @@ logs(Kind, Req, Scope) ->
     Acc3 = case Date(G(<<"from">>)) of <<>> -> Acc2; Fr -> np_crud:add(Time ++ " >= ?::text::date", Fr, Acc2) end,
     Acc4 = case Date(G(<<"to">>)) of <<>> -> Acc3; To -> np_crud:add(Time ++ " < ?::text::date + 1", To, Acc3) end,
     {W, P} = np_crud:where_sql(Acc4),
-    N = length(P),
-    Sql = ["SELECT json_build_object('total', (SELECT count(*) FROM ", From, " WHERE ", W, "), 'rows', coalesce((SELECT json_agg(y) FROM (SELECT ", Cols, " FROM ", From,
-           " WHERE ", W, " ORDER BY x.id DESC LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") y), '[]'))"],
-    {ok, J} = np_db:json(iolist_to_binary(Sql), P ++ [Per, Off]),
-    np_util:ok(Req, J).
+    {From, Cols, W, P}.
 
 %% choices for the log filters
 logs_meta(Scope) ->
@@ -1672,7 +1689,41 @@ server_ports(I, B) ->
             end
     end.
 
-update_server(I, B, Ports, R, U) ->
+%% Edit server > Extra HTTP / HTTPS ports and Panel ports (GitHub #15), checked against the main ports as saved by this edit
+port_lists(I, B, Ports) ->
+    [Row = #{<<"role">> := Role, <<"http_port">> := OH, <<"https_port">> := OS, <<"ssh_port">> := Ssh0}] =
+        np_db:rows("SELECT role, http_port, https_port, ssh_port, extra_http_ports, extra_https_ports, panel_ports FROM servers WHERE id = $1", [I]),
+    {H, S} = case Ports of none -> {OH, OS}; P -> P end,
+    Ssh = case I of 1 -> 22; _ -> Ssh0 end,
+    Get = fun(K) -> case maps:get(K, B, null) of null -> maps:get(K, Row); V -> V end end,
+    {XH, XS, PP} = {Get(<<"extra_http_ports">>), Get(<<"extra_https_ports">>), Get(<<"panel_ports">>)},
+    Ints = fun(L) -> is_list(L) andalso lists:all(fun(X) -> is_integer(X) andalso X >= 1 andalso X =< 65535 end, L) end,
+    case Ints(XH) andalso Ints(XS) andalso Ints(PP) of
+        false -> {error, <<"Extra and panel ports: numbers from 1 to 65535, separated by commas">>};
+        true -> port_lists(I, Role, H, S, Ssh, XH, XS, PP, Row)
+    end.
+
+port_lists(I, Role, H, S, Ssh, XH, XS, PP, Row) ->
+    Mine = [H, S | XH ++ XS],
+    Dup = [X || X <- lists:usort(Mine), length([Y || Y <- Mine, Y =:= X]) > 1],
+    Bad = [X || X <- XH ++ XS, X =:= Ssh orelse lists:member(X, [5432, 6390, 25500, 25501, 25599])],
+    Out = [X || X <- PP, not lists:member(X, Mine)],
+    T = fun(X) -> integer_to_binary(X) end,
+    Checks = [{Role =:= <<"proxy">> andalso XH ++ XS =/= [], <<"A proxy has one port: no extra port">>},
+              {length(XH) > 10 orelse length(XS) > 10, <<"Extra ports: 10 HTTP and 10 HTTPS ports at most">>},
+              {Dup =/= [], fun() -> <<"Port ", (T(hd(Dup)))/binary, " is given twice (each port is either HTTP or HTTPS, main or extra)">> end},
+              {Bad =/= [] andalso hd(Bad) =:= Ssh, fun() -> <<"Port ", (T(hd(Bad)))/binary, " is the server's SSH port">> end},
+              {Bad =/= [], fun() -> <<"Port ", (T(hd(Bad)))/binary, " is used by NexPanel itself">> end},
+              {I =/= 1 andalso PP =/= [], <<"Panel ports are set on the main server only (load balancers send the panel to it)">>},
+              {Out =/= [], fun() -> <<"Panel ports: ", (T(hd(Out)))/binary, " is not one of this server's ports">> end}],
+    case [M || {true, M} <- Checks] of
+        [M | _] when is_function(M) -> {error, M()};
+        [M | _] -> {error, M};
+        [] -> {lists:usort(XH), lists:usort(XS), lists:usort(PP),
+               lists:usort(XH ++ XS) =/= lists:usort(maps:get(<<"extra_http_ports">>, Row) ++ maps:get(<<"extra_https_ports">>, Row))}
+    end.
+
+update_server(I, B, Ports, {XH, XS, PP, XChanged}, R, U) ->
     Parents = case maps:get(<<"parent_ids">>, B, null) of Ps when is_list(Ps) -> [np_util:int(X) || X <- Ps]; _ -> null end,
     {Http, Https} = case Ports of none -> {null, null}; P -> P end,
     Res = np_db:q("UPDATE servers SET name = coalesce($2, name), max_clients = coalesce($3, max_clients), enabled = CASE WHEN id = 1 THEN true ELSE coalesce($4, enabled) END, "
@@ -1684,18 +1735,20 @@ update_server(I, B, Ports, R, U) ->
             "timeshift_only = CASE WHEN role = 'proxy' THEN false ELSE coalesce($13, timeshift_only) END, geoip_enabled = coalesce($14, geoip_enabled), "
             "geoip_countries = coalesce($15::text[], geoip_countries), geoip_mode = coalesce($16, geoip_mode), "
             "private_ip = CASE WHEN role = 'proxy' THEN '' ELSE coalesce($17, private_ip) END, "
-            "exit_proxy_id = CASE WHEN role <> 'proxy' THEN NULL WHEN $18::bigint IS NULL THEN exit_proxy_id ELSE nullif($18::bigint, 0) END "
+            "exit_proxy_id = CASE WHEN role <> 'proxy' THEN NULL WHEN $18::bigint IS NULL THEN exit_proxy_id ELSE nullif($18::bigint, 0) END, "
+            "extra_http_ports = $19::int[], extra_https_ports = $20::int[], panel_ports = CASE WHEN id = 1 THEN $21::int[] ELSE '{}' END "
             "WHERE id = $1",
             [I, maps:get(<<"name">>, B, null), case maps:get(<<"max_clients">>, B, null) of null -> null; M -> np_util:int(M, 0) end,
              maps:get(<<"enabled">>, B, null), maps:get(<<"notes">>, B, null), maps:get(<<"ip">>, B, null), maps:get(<<"enable_proxy">>, B, null), Parents, Http, Https,
              maps:get(<<"ssl_enabled">>, B, null), maps:get(<<"net_speed_mbps">>, B, null), maps:get(<<"timeshift_only">>, B, null),
              maps:get(<<"geoip_enabled">>, B, null), case maps:get(<<"geoip_countries">>, B, null) of Cs when is_list(Cs) -> [string:uppercase(C) || C <- Cs]; _ -> null end,
              maps:get(<<"geoip_mode">>, B, null), case maps:get(<<"private_ip">>, B, null) of Pi when is_binary(Pi) -> string:trim(Pi); _ -> null end,
-             case maps:get(<<"exit_proxy_id">>, B, null) of null -> null; X -> np_util:int(X, 0) end]),
+             case maps:get(<<"exit_proxy_id">>, B, null) of null -> null; X -> np_util:int(X, 0) end, XH, XS, PP]),
     case Res of
         {error, _} = E -> np_api:db_error(R, E);
         _ ->
             ports_changed(I, Ports),
+            _ = I =/= 1 andalso Ports =:= none andalso XChanged andalso np_cluster:open_ports(I),
             np_cluster:invalidate(),
             maps:is_key(<<"ssl_enabled">>, B) andalso ctrl_all("/reload_settings", #{}),
             np_cluster:push_proxies(),

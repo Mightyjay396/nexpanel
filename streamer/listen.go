@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,17 +125,116 @@ func (p *portListener) saved() int {
 func portStats() map[string]any {
 	wh, h, eh := edgeHTTP.state()
 	ws, s, es := edgeTLS.state()
-	m := map[string]any{"http": h, "https": s, "want_http": wh, "want_https": ws}
-	if e := strings.TrimSpace(eh + " " + es); e != "" {
+	xh, xhe := extraHTTP.open()
+	xs, xse := extraTLS.open()
+	m := map[string]any{"http": h, "https": s, "want_http": wh, "want_https": ws, "extra_http": xh, "extra_https": xs}
+	if e := strings.TrimSpace(strings.Join(append([]string{eh, es}, append(xhe, xse...)...), " ")); e != "" {
 		m["error"] = e
 	}
 	return m
 }
 
+// Extra ports (Edit server > Extra HTTP / HTTPS ports, GitHub #15): the same server answers on more ports than its main ones
+type portGroup struct {
+	mu   sync.Mutex
+	base *portListener
+	ls   map[int]*portListener
+}
+
+var (
+	extraHTTP = &portGroup{base: edgeHTTP, ls: map[int]*portListener{}}
+	extraTLS  = &portGroup{base: edgeTLS, ls: map[int]*portListener{}}
+	applyMu   sync.Mutex
+)
+
+// drop closes the extra ports no longer wanted (only the listeners: viewers on them keep playing)
+func (g *portGroup) drop(ports []int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for p, l := range g.ls {
+		if !slices.Contains(ports, p) {
+			l.set(0)
+			delete(g.ls, p)
+		}
+	}
+}
+
+// add opens the wanted extra ports, on the main port's server (an HTTPS one once a certificate is loaded); a port that
+// failed to open is tried again
+func (g *portGroup) add(ports []int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, p := range ports {
+		if p <= 0 || p > 65535 {
+			continue
+		}
+		l := g.ls[p]
+		if l == nil {
+			g.base.mu.Lock()
+			l = &portListener{name: g.base.name, tls: g.base.tls, ready: g.base.ready, srv: g.base.srv}
+			g.base.mu.Unlock()
+			g.ls[p] = l
+		}
+		l.set(p)
+	}
+}
+
+func (g *portGroup) start() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, l := range g.ls {
+		l.start()
+	}
+}
+
+// open: the extra ports really open, sorted, and the errors of the others
+func (g *portGroup) open() ([]int, []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out, errs := []int{}, []string{}
+	for _, l := range g.ls {
+		if _, port, e := l.state(); port > 0 {
+			out = append(out, port)
+		} else if e != "" {
+			errs = append(errs, e)
+		}
+	}
+	slices.Sort(out)
+	slices.Sort(errs)
+	return out, errs
+}
+
+// saved: the extra ports kept for the next start
+func (g *portGroup) saved() []int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := []int{}
+	for p := range g.ls {
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// every listener (main and extra ports): handed over to the next engine, closed by a drain
+func allListeners() []*portListener {
+	out := []*portListener{edgeHTTP, edgeTLS}
+	for _, g := range []*portGroup{extraHTTP, extraTLS} {
+		g.mu.Lock()
+		for _, l := range g.ls {
+			out = append(out, l)
+		}
+		g.mu.Unlock()
+	}
+	return out
+}
+
 type savedPorts struct {
-	HTTP  int    `json:"http"`
-	HTTPS int    `json:"https"`
-	Panel string `json:"panel,omitempty"`
+	HTTP       int    `json:"http"`
+	HTTPS      int    `json:"https"`
+	ExtraHTTP  []int  `json:"extra_http,omitempty"`
+	ExtraHTTPS []int  `json:"extra_https,omitempty"`
+	Panel      string `json:"panel,omitempty"`
 }
 
 func portsFile() string { return filepath.Join(filepath.Dir(replicaFile()), "ports.json") }
@@ -144,7 +244,7 @@ var saveMu sync.Mutex
 func savePorts() {
 	saveMu.Lock()
 	defer saveMu.Unlock()
-	s := savedPorts{HTTP: edgeHTTP.saved(), HTTPS: edgeTLS.saved()}
+	s := savedPorts{HTTP: edgeHTTP.saved(), HTTPS: edgeTLS.saved(), ExtraHTTP: extraHTTP.saved(), ExtraHTTPS: extraTLS.saved()}
 	if nodeID != 1 {
 		s.Panel = panelAddr()
 	}
@@ -168,6 +268,7 @@ func bootPorts() savedPorts {
 			if f.HTTPS > 0 {
 				s.HTTPS = f.HTTPS
 			}
+			s.ExtraHTTP, s.ExtraHTTPS = f.ExtraHTTP, f.ExtraHTTPS
 			s.Panel = f.Panel
 		}
 	}
@@ -194,6 +295,10 @@ func serveEdge() {
 			log.Fatal(err)
 		}
 	}
+	extraHTTP.add(b.ExtraHTTP)
+	if !isProxy {
+		extraTLS.add(b.ExtraHTTPS)
+	}
 	if peerPath != "" {
 		go takeover()
 	}
@@ -204,14 +309,25 @@ func newEdgeServer(h http.Handler) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 120 * time.Second}
 }
 
-// applyPorts: ports pushed by the panel (Edit server)
-func applyPorts(h, s int) {
+// applyPorts: ports pushed by the panel (Edit server); the extra ports that go are closed first and the new ones opened
+// last, so a port can move between the main and the extra ones
+func applyPorts(h, s int, xh, xs []int) {
+	applyMu.Lock()
+	defer applyMu.Unlock()
+	if isProxy {
+		xh, xs = nil, nil
+	}
+	extraHTTP.drop(xh)
+	extraTLS.drop(xs)
 	if h > 0 {
 		edgeHTTP.set(h)
 	}
 	if !isProxy && s >= 0 {
 		edgeTLS.set(s)
 	}
+	extraHTTP.add(xh)
+	extraTLS.add(xs)
+	go savePorts()
 }
 
 // Let's Encrypt HTTP-01 answers when this engine owns port 80: tokens of the engine's own request (load balancer),

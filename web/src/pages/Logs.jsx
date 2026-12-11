@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Search, X } from "lucide-react";
+import { Search, Trash2, X } from "lucide-react";
 import { api, fmt } from "../api";
 import { DataTable, useLookups } from "../Resource";
 import { FilterControl, Pager } from "../Filters";
-import { Button, Card, Go, Input, PageHead, cx } from "../ui";
+import { Button, Card, Confirm, Go, Input, PageHead, cx, useToast } from "../ui";
 import { useUrlTab } from "../urlAction";
 
 const TARGET = { lines: "lines", streams: "streams", movies: "movies", series: "series", categories: "categories", bouquets: "bouquets", packages: "packages",
@@ -89,7 +89,11 @@ const TABS = {
 };
 
 // one log with XUI filters (dates, user, line, channel, server, action…), search and "Show N entries"
-export function LogTable({ base, kind, columns, filters = [], lookups, testid }) {
+export function LogTable({ base, kind, columns, filters = [], lookups, testid, clearable }) {
+  const toast = useToast();
+  const [ver, setVer] = useState(0);
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
   const [fv, setFv] = useState({});
   const [page, setPage] = useState(1);
@@ -101,8 +105,18 @@ export function LogTable({ base, kind, columns, filters = [], lookups, testid })
     const query = { q, page, per_page: per, ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)) };
     const t = setTimeout(() => api(`${base}/${kind}`, { query }).then(setData).catch(() => {}).finally(() => setLoading(false)), 200);
     return () => clearTimeout(t);
-  }, [base, kind, q, fv, page, per]);
+  }, [base, kind, q, fv, page, per, ver]);
   const set = (x) => { setFv({ ...fv, ...x }); setPage(1); };
+  const filtered = !!q || Object.values(fv).some(Boolean);
+  // Clear (GitHub #17): the entries the search and filters show, every entry without any
+  const clear = async () => {
+    setBusy(true);
+    try {
+      const r = await api(`${base}/${kind}/clear`, { method: "POST", body: { q, ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)) } });
+      toast(`${r.deleted} entr${r.deleted === 1 ? "y" : "ies"} deleted`); setAsk(false); setPage(1); setVer((v) => v + 1);
+    } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 p-3 border-b border-white/10">
@@ -111,8 +125,13 @@ export function LogTable({ base, kind, columns, filters = [], lookups, testid })
           <Input data-testid={`${testid}-search-input`} placeholder="Search…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="pl-8" />
         </div>
         {filters.map((f) => <FilterControl key={f.key} f={f} fv={fv} set={set} lookups={lookups} />)}
-        {(q || Object.values(fv).some(Boolean)) && <Button icon={X} onClick={() => { setQ(""); setFv({}); setPage(1); }} data-testid={`${testid}-clear-btn`}>Clear</Button>}
+        {filtered && <Button icon={X} onClick={() => { setQ(""); setFv({}); setPage(1); }} data-testid={`${testid}-clear-btn`}>Clear</Button>}
+        {clearable && <Button variant="danger" icon={Trash2} className="ml-auto" disabled={!data.total} onClick={() => setAsk(true)} data-testid={`${testid}-clear-logs-btn`}>
+          {filtered ? "Delete these entries" : "Clear logs"}</Button>}
       </div>
+      {clearable && <Confirm open={ask} busy={busy} title={filtered ? "Delete these entries" : "Clear the client logs"} onCancel={() => setAsk(false)} onConfirm={clear}
+        message={filtered ? `The ${data.total} entr${data.total === 1 ? "y" : "ies"} matching the search and filters are deleted for good. The other entries stay.`
+          : `Every entry of Client logs (${data.total}) is deleted for good. New refused connections keep being logged.`} />}
       <DataTable testid={`${testid}-table-${kind}`} rows={data.rows || []} columns={columns} loading={loading} />
       <Pager total={data.total || 0} page={page} per={per} setPage={setPage} setPer={setPer} testid={testid} />
     </>
@@ -151,7 +170,7 @@ export default function Logs() {
               className={cx("px-3 h-8 rounded-md text-xs font-medium transition-colors", tab === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200 hover:bg-white/5")}>{l}</button>
           ))}
         </div>
-        <LogTable key={tab} base="/admin/logs" kind={tab} columns={TABS[tab][1]} filters={FILTERS[tab]} lookups={lk} testid="logs" />
+        <LogTable key={tab} base="/admin/logs" kind={tab} columns={TABS[tab][1]} filters={FILTERS[tab]} lookups={lk} testid="logs" clearable={tab === "clients"} />
       </Card>
     </div>
   );

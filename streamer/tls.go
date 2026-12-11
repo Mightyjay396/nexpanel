@@ -138,12 +138,14 @@ func httpURL(r *http.Request) string {
 func startTLS() {
 	if loadCert() {
 		edgeTLS.start()
+		extraTLS.start()
 	}
 	tlsOnce.Do(func() {
 		go func() {
 			for range time.Tick(30 * time.Second) {
 				if loadCert() {
 					edgeTLS.start()
+					extraTLS.start()
 				}
 			}
 		}()

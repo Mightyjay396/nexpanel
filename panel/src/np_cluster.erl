@@ -1,6 +1,6 @@
 -module(np_cluster).
 -export([card_call/3, card_error/1, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
-         install/4, join_new/1, join_http/2, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
+         install/4, join_new/1, join_http/2, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1, panel_port_ok/1,
          action/2, main_action/1, main_action_status/0]).
 
 -define(KEYDIR, "/var/lib/nexpanel/ssh").
@@ -16,6 +16,7 @@ servers() ->
 load() ->
     L = np_db:rows("SELECT id, name, role, ip, http_port, https_port, domain, ssl_status, ssl_enabled, enabled, max_clients, api_key, enable_proxy, parent_ids, "
                     "net_speed_mbps, timeshift_only, geoip_enabled, geoip_countries, geoip_mode, private_ip, link_fp, link_since, exit_proxy_id, "
+                    "extra_http_ports, extra_https_ports, panel_ports, "
                     "ARRAY(SELECT d.address FROM domains d WHERE d.server_id = servers.id ORDER BY d.position, d.id) AS domains "
                     "FROM servers ORDER BY id", []),
     np_cache:lput(np_servers, {erlang:system_time(second) + 10, L}),
@@ -375,7 +376,11 @@ proxy_msg(N) ->
                  _ -> []
              end,
     %% its own ports (Edit server) and, for a load balancer / proxy, the main server's address (follows the main's port)
-    Ports = case Me of #{<<"http_port">> := H, <<"https_port">> := Hs} -> #{http => H, https => Hs}; _ -> null end,
+    Ports = case Me of
+                #{<<"http_port">> := H, <<"https_port">> := Hs, <<"extra_http_ports">> := XH, <<"extra_https_ports">> := XS} ->
+                    #{http => H, https => Hs, extra_http => XH, extra_https => XS};
+                _ -> null
+            end,
     Panel = case [S || S = #{<<"id">> := 1} <- All] of
                 [#{<<"ip">> := MIp, <<"http_port">> := MP}] when N =/= 1, is_binary(MIp), MIp =/= <<>> -> <<"http://", MIp/binary, ":", (integer_to_binary(MP))/binary>>;
                 _ -> <<>>
@@ -998,18 +1003,19 @@ link_activate(Id, Fp) ->
     _ = timer:apply_after((np_link:pin_delay() + 5) * 1000, np_admin, ctrl_all, ["/reload_settings", #{}]),
     log(Id, "Encrypted link with the main server: on").
 
-%% after a port change in Edit server: open the new ports in the server's firewall (ufw, when active), over the panel key
+%% after a port change in Edit server: open the new ports (extra ones too) in the server's firewall (ufw, when active), over the panel key
 open_ports(Id) ->
     spawn(fun() ->
-        case np_db:rows("SELECT ip, ssh_port, http_port, https_port FROM servers WHERE id = $1 AND role IN ('lb', 'proxy')", [Id]) of
-            [#{<<"ip">> := Ip, <<"ssh_port">> := Ssh, <<"http_port">> := H, <<"https_port">> := S}] ->
+        case np_db:rows("SELECT ip, ssh_port, http_port, https_port, extra_http_ports, extra_https_ports FROM servers WHERE id = $1 AND role IN ('lb', 'proxy')", [Id]) of
+            [#{<<"ip">> := Ip, <<"ssh_port">> := Ssh, <<"http_port">> := H, <<"https_port">> := S, <<"extra_http_ports">> := XH, <<"extra_https_ports">> := XS}] ->
+                Ps = [integer_to_binary(P) || P <- [H, S | XH ++ XS]],
                 case connect(Id, Ip, Ssh, <<"root">>, undefined) of
                     {ok, Conn} ->
-                        {_, Out} = run(Conn, binary_to_list(iolist_to_binary(["if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow ",
-                                       integer_to_binary(H), "/tcp >/dev/null; ufw allow ", integer_to_binary(S), "/tcp >/dev/null; echo UFW_OPENED; fi"])), 30000),
+                        {_, Out} = run(Conn, binary_to_list(iolist_to_binary(["if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ",
+                                       [["ufw allow ", P, "/tcp >/dev/null; "] || P <- Ps], "echo UFW_OPENED; fi"])), 30000),
                         ssh:close(Conn),
                         binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso
-                            log(Id, ["Firewall: ports ", integer_to_binary(H), " and ", integer_to_binary(S), " opened"]);
+                            log(Id, ["Firewall: ports ", lists:join(", ", Ps), " opened"]);
                     {error, Why} -> log(Id, ["Firewall not updated (SSH: ", ssh_why(Ip, Ssh, Why), ")"])
                 end;
             _ -> ok
@@ -1091,4 +1097,25 @@ port_out(P, Acc) ->
         {P, {data, D}} -> port_out(P, <<Acc/binary, D/binary>>);
         {P, {exit_status, C}} -> {C, Acc}
     after 240000 -> catch port_close(P), {timeout, Acc}
+    end.
+
+%% Edit server > Panel ports (GitHub #15): the admin & reseller panel answers only on these ports of the main server, its
+%% other ports serve the viewers. While none of them is open, every port does (the panel never locks its admins out)
+panel_port_ok(Req) ->
+    case {cowboy_req:header(<<"x-np-port">>, Req), cowboy_req:header(<<"x-np-from">>, Req, <<"1">>)} of
+        {P, <<"1">>} when is_binary(P) ->
+            case [Ps || #{<<"id">> := 1, <<"panel_ports">> := Ps} <- servers()] of
+                [[_ | _] = Ps] -> lists:member(np_util:int(P, 0), Ps) orelse not lists:any(fun(X) -> lists:member(X, listening(1)) end, Ps);
+                _ -> true
+            end;
+        _ -> true
+    end.
+
+%% ports a server's engine really has open (main and extra ones)
+listening(I) ->
+    case node_stats(I) of
+        #{<<"ports">> := M} when is_map(M) ->
+            [X || K <- [<<"http">>, <<"https">>], X <- [maps:get(K, M, 0)], is_integer(X), X > 0]
+            ++ [X || K <- [<<"extra_http">>, <<"extra_https">>], L <- [maps:get(K, M, [])], is_list(L), X <- L, is_integer(X)];
+        _ -> []
     end.

@@ -49,6 +49,7 @@ export const QUICK_TOOLS = [
     ["clear_activity_logs", "Clear activity logs", "Every entry of Logs > Activity.", true],
     ["clear_stream_logs", "Clear stream logs", "Every entry of Logs > Streams.", true],
     ["clear_connection_history", "Clear connection history", "Every finished connection of Logs > Connection history.", true],
+    ["clear_client_logs", "Clear client logs", "Every refused connection attempt of Logs > Client logs.", true],
     ["clear_watch_logs", "Clear watch folder logs", "Every entry of the watch folders log.", true],
     ["clear_resale_alerts", "Clear resale alerts", "Every resale alert, open or handled.", true],
     ["clear_login_flood", "Unblock IPs blocked by flood protection", "IPs blocked after failed logins or too many requests can connect again."],

@@ -42,9 +42,14 @@ spec(<<"series">>) ->
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT count(*) FROM episodes WHERE series_id = t.id) AS episode_count"};
 spec(<<"episodes">>) ->
     #{t => "episodes", cols => [series_id, season, episode, title, source, container, proxy_id, plot, duration_min, enabled, subtitles, image, rating, release_date, direct_source, server_id, server_ids],
-      search => [id, title, source], filters => [series_id, season, enabled], order => "t.season, t.episode",
+      search => [id, title, source], filters => [series_id, season, enabled, container], order => "t.season, t.episode",
       conds => [{<<"server">>, fun(<<"none">>) -> {"t.server_id IS NULL AND t.server_ids = '{}'", none};
-                                  (V) -> {"?::bigint = ANY(t.server_ids || t.server_id)", np_util:int(V)} end}],
+                                  (V) -> {"?::bigint = ANY(t.server_ids || t.server_id)", np_util:int(V)} end},
+                %% Mass edit > Episodes: by the category (main or extra) or the bouquet of their series
+                {<<"category_id">>, fun(<<"none">>) -> {"t.series_id IN (SELECT id FROM series WHERE category_id IS NULL)", none};
+                                       (V) -> {"t.series_id IN (SELECT id FROM series WHERE ?::bigint = ANY(category_id || category_ids))", np_util:int(V)} end},
+                {<<"bouquet_id">>, fun(<<"none">>) -> {"NOT EXISTS (SELECT 1 FROM bouquets b WHERE t.series_id = ANY(b.series_ids))", none};
+                                      (V) -> {"t.series_id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ?::bigint)", np_util:int(V)} end}],
       extra => ", (SELECT name FROM series WHERE id = t.series_id) AS series_name, "
                "ARRAY(SELECT name FROM servers s WHERE s.id = ANY(t.server_ids || t.server_id) ORDER BY s.id) AS server_names"};
 spec(<<"recordings">>) ->
