@@ -225,6 +225,12 @@ Per channel, off by default (Live stream › Map), for DASH sources and HLS sour
 - **On the restreamer's NexPanel**, the restreamer turns on Adaptive quality per channel: its NexPanel then asks
   for every quality and switches to the one its own connection carries. A channel without it gets one quality, and
   a backup source with a single quality plays normally.
+- **The restreamer's apps pick their own quality (1.6.8+, beta)**: on the restreamer's NexPanel, "Every quality
+  for apps" on that channel (its source being your channel's HLS link) gives the apps of its own Settings > Streaming
+  > Apps that get every quality every quality of the channel: one of its viewers can play 720p while another plays
+  480p. Its server relays each quality on its single connection to your channel and downloads each segment once for
+  all its apps; its MPEG-TS and other viewers keep the quality its channel plays. The same works on any HLS source
+  with several MPEG-TS qualities.
 - **Every quality for apps (beta)**: for your own player app with adaptive bitrate (ExoPlayer, AVPlayer, hls.js...).
   In Settings > Streaming > Apps that get every quality, write a part of the app's user agent (one per line, any
   case, e.g. `MyApp/`). On the DASH channels with "Every quality for apps" on (Edit > Map, or Map for many

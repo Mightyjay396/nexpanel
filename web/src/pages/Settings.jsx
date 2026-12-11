@@ -47,6 +47,7 @@ const SECTIONS = {
       T("movie_year_append", "Add the year to movie and series names", "\"Dune\" becomes \"Dune (2021)\" in apps, playlists, MAG and Enigma2"),
       T("vod_sort_year", "Movies and series by year", "Newest year first (2026, 2025…), then by title. Comes before \"Newest movies first\""),
       T("vod_sort_newest", "Newest movies first", "Last added first. Off: alphabetical order"),
+      T("vod_extra_categories", "List movies and series in their extra categories", "Apps (player API) get a movie or series once in each of its categories, so they fill every category (XCIPTV, Smarters…). Off: once, in its main category only, for apps whose Recently added or All lists show the extra copies twice"),
     ]],
   ]],
   performance: ["Performance", Gauge, [

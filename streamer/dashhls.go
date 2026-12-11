@@ -323,6 +323,10 @@ func dashSessFor(tok string) (*hlsSess, *Hub, *dashSession) {
 // /hlsd/<tok>/<rid>.m3u8  and  /hlsd/<tok>/<rid>/<seq>_<start>.ts|.vtt
 func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 	s, h, ds := dashSessFor(p[1])
+	if q := hubRelay(h); ds == nil && q != nil && strings.HasPrefix(p[2], "q") && appQualities(r, h) {
+		q.serve(w, r, s, p)
+		return
+	}
 	toPeer := (s == nil || s.peer) && peerAlive.Load() && !fromPeer(r)
 	if ds == nil {
 		if toPeer {

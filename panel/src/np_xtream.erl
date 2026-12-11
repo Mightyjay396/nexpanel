@@ -154,7 +154,7 @@ action(<<"get_vod_streams">>, P, L, Req) ->
            "'episode_run_time', coalesce(duration_min::text, ''), 'tmdb', coalesce(tmdb_id::text, ''), "
            "'category_id', coalesce(cat::text, ''), 'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'container_extension', container, 'custom_sid', '', 'direct_source', CASE WHEN direct_source THEN source ELSE '' END, 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
-           "SELECT m.*, k.cat, ", adult("m"), " AS adult, row_number() OVER (ORDER BY ", Order, ", k.ord) AS rn FROM movies m ", cats_of("m"), "WHERE m.enabled "
+           "SELECT m.*, k.cat, ", adult("m"), " AS adult, row_number() OVER (ORDER BY ", Order, ", k.ord) AS rn FROM movies m ", vod_cats("m"), "WHERE m.enabled "
            "AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
@@ -192,7 +192,7 @@ action(<<"get_series">>, P, L, Req) ->
            "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'tmdb', coalesce(tmdb_id::text, ''), 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
            "SELECT s.*, k.cat, ", adult("s"), " AS adult, row_number() OVER (ORDER BY ", by_year("s.", case by_bouquet() of true -> bq_order("series_ids", "s"); false -> "s.name" end),
-           ", k.ord) AS rn FROM series s ", cats_of("s"), "WHERE s.enabled "
+           ", k.ord) AS rn FROM series s ", vod_cats("s"), "WHERE s.enabled "
            "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
@@ -283,6 +283,14 @@ cats_of(A) ->
      "ELSE ARRAY(SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM unnest(array_remove(", A, ".category_id || ", A, ".category_ids, NULL)) WITH ORDINALITY u(v, o) ORDER BY v, o) d ORDER BY o) END) "
      "WITH ORDINALITY AS k(cat, ord) "].
 live_cats() -> [cats_of("s"), "LEFT JOIN categories c ON c.id = k.cat "].
+
+%% movies / series: once per category (#16), or with Settings > Movies and series > "List movies and series in their
+%% extra categories" off, once in their main category (apps that merge every category show each title once)
+vod_cats(A) ->
+    case np_db:setting(<<"vod_extra_categories">>) of
+        false -> ["CROSS JOIN LATERAL (SELECT coalesce(", A, ".category_id, ", A, ".category_ids[1]) AS cat, 1 AS ord) k "];
+        _ -> cats_of(A)
+    end.
 
 %% a movie / series is adult content when its category or one of its extra categories is (parental control)
 adult(A) -> ["EXISTS (SELECT 1 FROM categories c WHERE c.id = ANY(", A, ".category_id || ", A, ".category_ids) AND c.is_adult)"].

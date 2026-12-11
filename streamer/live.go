@@ -318,6 +318,11 @@ func serveHLSPlaylist(w http.ResponseWriter, r *http.Request, h *Hub, res *AuthR
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
+	// an app of Settings > Streaming on a channel relaying every quality of its HLS source (qualrelay.go)
+	if q := h.qrel.Load(); q != nil && !res.Preview && appQualities(r, h) {
+		w.Write([]byte(q.masterFor(s.token)))
+		return
+	}
 	w.Write([]byte(h.seg.playlist("/hls/" + s.token + "/")))
 }
 

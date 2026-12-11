@@ -3,6 +3,25 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.8
+
+### Added
+- **Restreamers' apps pick their own quality** (beta): on a restreamer's NexPanel, Edit > Map > Sent to clients >
+  **Every quality for apps** now also works on an HLS source with several qualities, such as a NexPanel channel with
+  "Every quality for restreamers" on for the restreamer's line. The apps of the restreamer's Settings > Streaming >
+  Apps that get every quality get every quality in the channel's HLS link (.m3u8), up to the channel's quality, and
+  each app's player picks the quality it needs: one app can play 720p while another plays 480p. The restreamer's
+  server relays each quality from the source on the channel's own connection (still one connection at the source)
+  and downloads each segment once for every app watching it. Other apps and the MPEG-TS link keep the quality the
+  channel plays. Live Streams' "ABR apps" badge shows how many qualities the apps use now.
+- **List movies and series in their extra categories** (Settings > Playlists & API > Movies and series, on by
+  default): on, the player API lists a movie / series once in each of its categories (1.6.6, #16). Off, once in its
+  main category only, for apps whose "Recently added" or "All" lists show the extra copies twice (XCIPTV merges every
+  category without removing the doubles). `category_ids` always lists every category.
+- **Live streams shows each channel's adaptive modes**: next to the name, "Adaptive" (with the quality playing now),
+  "ABR restreamers" (every quality for restreamers) and "ABR apps" (every quality for apps), each with its explanation
+  on hover, so the three modes of Edit > Tracks are seen without opening the channel.
+
 ## 1.6.7
 
 ### Added

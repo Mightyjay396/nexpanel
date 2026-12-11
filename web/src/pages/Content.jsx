@@ -76,17 +76,25 @@ export function TmdbSearch({ type, value, set }) {
 }
 
 const catOpts = (kind) => (l) => (l.categories || []).filter((c) => c.kind === kind).map((c) => ({ value: c.id, label: c.name }));
-// Live Streams: channels with Adaptive quality (beta) on, with the quality playing now when the channel runs
-function AdaptiveBadge({ r }) {
-  if (!r.tracks?.adaptive) return null;
+// Live Streams: the adaptive modes on for each channel (Edit > Tracks), the quality playing now for Adaptive quality
+const ABR_MODES = [
+  ["adaptive", "Adaptive", "stream-adaptive", "bg-emerald-500/15 text-emerald-300 border-emerald-400/25",
+    "Adaptive quality (beta): when this server is slow to get the source, a lower quality of the same channel is used so it does not cut"],
+  ["rs_all", "ABR restreamers", "stream-rsall", "bg-cyan-500/15 text-cyan-300 border-cyan-400/25",
+    "Every quality for restreamers (beta): restreamer lines get every quality of the source in the channel's HLS link (.m3u8)"],
+  ["app_all", "ABR apps", "stream-appall", "bg-rose-500/15 text-rose-300 border-rose-400/25",
+    "Every quality for apps (beta): the apps of Settings > Streaming > Apps that get every quality get every quality in the HLS link (.m3u8), each player picks the one it needs"],
+];
+function AdaptiveBadges({ r }) {
   const a = r._st?.adaptive;
-  const tip = ["Adaptive quality (beta) is on: when this server is slow to get the source, a lower quality of the same channel is used so it does not cut",
-    a?.playing && `Playing now: ${a.playing}`, a && `Quality changes: ${a.switches || 0}`].filter(Boolean).join("\n");
-  return (
-    <span data-testid={`stream-adaptive-${r.id}`} title={tip} className="ml-1.5 inline-flex items-center gap-1 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
-      Adaptive{a?.playing ? <span className="normal-case font-mono text-emerald-200/80" data-testid={`stream-adaptive-playing-${r.id}`}>{a.playing}</span> : null}
+  return ABR_MODES.filter(([k]) => r.tracks?.[k]).map(([k, label, tid, cls, tip]) => (
+    <span key={k} data-testid={`${tid}-${r.id}`} className={`ml-1.5 inline-flex items-center gap-1 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded border ${cls}`}
+      title={[tip, k === "adaptive" && a?.playing && `Playing now: ${a.playing}`, k === "adaptive" && a && `Quality changes: ${a.switches || 0}`,
+        k === "app_all" && r._st?.app_qualities > 0 && `Relayed to the apps now: ${r._st.app_qualities} (qualities, sound and subtitles they ask)`].filter(Boolean).join("\n")}>
+      {label}{k === "adaptive" && a?.playing ? <span className="normal-case font-mono text-emerald-200/80" data-testid={`stream-adaptive-playing-${r.id}`}>{a.playing}</span> : null}
+      {k === "app_all" && r._st?.app_qualities > 0 ? <span className="normal-case font-mono text-rose-200/80" data-testid={`stream-appall-inuse-${r.id}`}>{r._st.app_qualities} in use</span> : null}
     </span>
-  );
+  ));
 }
 
 const proxyOpts = (l) => (l.proxies || []).map((p) => ({ value: p.id, label: p.name }));
@@ -474,7 +482,7 @@ export function Streams({ created = false }) {
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
         { key: "name", label: "Name", sort: true, render: (r) => (
-          <div className="flex items-center gap-2">{r.logo ? <img src={imgSrc(r.logo)} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span><AdaptiveBadge r={r} />{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}<NowPlaying n={r._st?.now} id={r.id} /></div></div>) },
+          <div className="flex items-center gap-2">{r.logo ? <img src={imgSrc(r.logo)} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span><AdaptiveBadges r={r} />{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}<NowPlaying n={r._st?.now} id={r.id} /></div></div>) },
         { key: "category_name", label: "Category", sort: true, prio: 75, render: catLink },
         { key: "status", label: "Status", sort: true, render: (r) => <StreamStatus r={r} value={status(r)} onOpen={setRs} /> },
         { key: "servers", label: "Servers", sort: true, prio: 70, render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },

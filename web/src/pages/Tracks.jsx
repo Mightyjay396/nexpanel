@@ -46,7 +46,7 @@ function RsAll({ scan, t, put }) {
     <div className="space-y-1.5" data-testid="tracks-rsall">
       {can && <Toggle checked={!!t.rs_all} onChange={(x) => put("rs_all", x)} label="Every quality for restreamers (beta)" testid="tracks-rsall-toggle" />}
       <p className="text-[11px] text-slate-500" data-testid="tracks-rsall-note">{can
-        ? "Beta. Restreamer lines get every quality of this source in the channel's HLS link (.m3u8), up to the quality chosen here and never above what the channel plays when adaptive quality lowers it. Each restreamer turns it on per channel on its own NexPanel, with Adaptive quality on that channel: it then switches quality to its own connection. Restreamers without it, and other lines, keep one quality."
+        ? "Beta. Restreamer lines get every quality of this source in the channel's HLS link (.m3u8), up to the quality chosen here and never above what the channel plays when adaptive quality lowers it. Each restreamer turns it on per channel on its own NexPanel: with Adaptive quality on that channel it switches quality to its own connection, and with Every quality for apps its apps each pick the quality they need (still one connection here). Restreamers without it, and other lines, keep one quality."
         : scan.kind === "dash"
           ? "Every quality for restreamers is on, but this source has a single quality: restreamers get that one."
           : "Every quality for restreamers is on, but it works for DASH sources only: restreamers of this source get one quality."}</p>
@@ -55,18 +55,21 @@ function RsAll({ scan, t, put }) {
   );
 }
 
-/* Every quality for apps: the lines of the apps set in Settings > Streaming (user agent) get every quality in HLS */
+/* Every quality for apps: the lines of the apps set in Settings > Streaming (user agent) get every quality in HLS;
+   an HLS source (a NexPanel channel giving this restreamer every quality): each quality relayed by this server */
 function AppAll({ scan, t, put }) {
-  const can = scan.kind === "dash" && scan.video.length > 1;
+  const can = (scan.kind === "dash" || scan.kind === "hls") && scan.video.length > 1;
   if (!can && !t.app_all) return null;
   return (
     <div className="space-y-1.5" data-testid="tracks-appall">
       {can && <Toggle checked={!!t.app_all} onChange={(x) => put("app_all", x)} label="Every quality for apps (beta)" testid="tracks-appall-toggle" />}
       <p className="text-[11px] text-slate-500" data-testid="tracks-appall-note">{can
-        ? "Beta. A line watching from one of the apps of Settings > Streaming > Apps that get every quality (their user agent) gets every quality of this source in the channel's HLS link (.m3u8), up to the quality chosen here: the app's player picks the quality to its connection (adaptive bitrate). Still one connection. Other apps and the MPEG-TS link keep one quality. The server downloads from the source each quality a viewer plays."
+        ? scan.kind === "hls"
+          ? "Beta. A line watching from one of the apps of Settings > Streaming > Apps that get every quality (their user agent) gets every quality of this HLS source in the channel's HLS link (.m3u8), up to the quality chosen here: each app's player picks the quality it needs. This server relays each quality from the source on the channel's own connection (still one connection there, e.g. a NexPanel channel with Every quality for restreamers for your restreamer line) and downloads it once for every app watching it. Other apps and the MPEG-TS link keep the quality the channel plays."
+          : "Beta. A line watching from one of the apps of Settings > Streaming > Apps that get every quality (their user agent) gets every quality of this source in the channel's HLS link (.m3u8), up to the quality chosen here: the app's player picks the quality to its connection (adaptive bitrate). Still one connection. Other apps and the MPEG-TS link keep one quality. The server downloads from the source each quality a viewer plays."
         : scan.kind === "dash"
           ? "Every quality for apps is on, but this source has a single quality: apps get that one."
-          : "Every quality for apps is on, but it works for DASH sources only: apps get one quality of this source."}</p>
+          : "Every quality for apps is on, but it works for DASH sources and HLS sources with several qualities only: apps get one quality of this source."}</p>
       {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("app_all", false)} data-testid="tracks-appall-off-btn">Turn it off</button>}
     </div>
   );
@@ -161,7 +164,7 @@ const AUDIO_MODES = [[KEEP, "Don't change"], ["first", "First track only (defaul
 const FORMATS = [["*", "Any format"], ["aac", "AAC"], ["eac3", "E-AC-3 (Dolby)"], ["ac3", "AC-3"], ["mp3", "MP3"]];
 const ADAPTIVE = [[KEEP, "Don't change"], ["on", "On (slow server connection or segments arriving too slowly; DASH or HLS with several qualities)"], ["off", "Off"]];
 const RS_ALL = [[KEEP, "Don't change"], ["on", "On (restreamer lines get every quality in HLS; DASH with several qualities)"], ["off", "Off"]];
-const APP_ALL = [[KEEP, "Don't change"], ["on", "On (the apps of Settings > Streaming get every quality in HLS; DASH with several qualities)"], ["off", "Off"]];
+const APP_ALL = [[KEEP, "Don't change"], ["on", "On (the apps of Settings > Streaming get every quality in HLS; DASH, or HLS with several qualities)"], ["off", "Off"]];
 const SUB_MODES = [[KEEP, "Don't change"], ["default", "Default (all offered)"], ["off", "Off"], ["all", "Every subtitle"], ["rule", "By language…"]];
 const langs = (s) => [...new Set((s || "").toLowerCase().split(/[\s,;]+/).filter((x) => /^[a-z]{2,3}$/.test(x)))];
 const opts = (l) => l.map(([value, label]) => ({ value, label }));
@@ -207,7 +210,7 @@ export function BulkMap({ open, ids, cats, onClose, onDone }) {
         <Field label="Video quality"><Select value={f.video} onChange={up("video")} data-testid="bulk-map-video" options={opts(QUALITIES)} /></Field>
         <Field label="Adaptive quality (beta)" hint="Keeps the stream from cutting when your server is slow to get the source; not a per-client quality"><Select value={f.adaptive} onChange={up("adaptive")} data-testid="bulk-map-adaptive" options={opts(ADAPTIVE)} /></Field>
         <Field label="Every quality for restreamers (beta)" hint="Restreamer lines get every quality in the HLS link, never above the channel's own"><Select value={f.rsAll} onChange={up("rsAll")} data-testid="bulk-map-rsall" options={opts(RS_ALL)} /></Field>
-        <Field label="Every quality for apps (beta)" hint="The lines of the apps of Settings > Streaming get every quality in the HLS link: their player picks it"><Select value={f.appAll} onChange={up("appAll")} data-testid="bulk-map-appall" options={opts(APP_ALL)} /></Field>
+        <Field label="Every quality for apps (beta)" hint="The lines of the apps of Settings > Streaming get every quality in the HLS link: their player picks it (DASH sources, and HLS sources with several qualities)"><Select value={f.appAll} onChange={up("appAll")} data-testid="bulk-map-appall" options={opts(APP_ALL)} /></Field>
         <Field label="Audio"><Select value={f.audio} onChange={up("audio")} data-testid="bulk-map-audio" options={opts(AUDIO_MODES)} /></Field>
         {f.audio === "rule" && <Field label="Audio format"><Select value={f.aFmt} onChange={up("aFmt")} data-testid="bulk-map-audio-format" options={opts(FORMATS)} /></Field>}
         {f.audio === "rule" && <Field label="Audio languages (empty = any)"><Input value={f.aLang} onChange={up("aLang")} placeholder="fra, eng" data-testid="bulk-map-audio-lang" /></Field>}

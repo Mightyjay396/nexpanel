@@ -84,9 +84,10 @@ type Hub struct {
 	fastAt     time.Time             // last reconnect made at once without counting an attempt (loop goroutine only)
 	dinits     map[string]*initEntry // DASH inits kept across reconnects to the same source (pull goroutine only)
 	dinitSrc   string
-	abrLast    abrCarry               // adaptive quality where the last connection was (pull goroutine only)
-	habr       atomic.Pointer[hlsABR] // adaptive quality of the HLS source playing (hlsabr.go)
-	dashPos    atomic.Int64           // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
+	abrLast    abrCarry                  // adaptive quality where the last connection was (pull goroutine only)
+	habr       atomic.Pointer[hlsABR]    // adaptive quality of the HLS source playing (hlsabr.go)
+	qrel       atomic.Pointer[qualRelay] // every quality of the HLS source relayed to the apps (qualrelay.go)
+	dashPos    atomic.Int64              // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
 	numMu      sync.Mutex
 	hlsNums    map[string]*hlsNum // DASH HLS renditions: sequence / discontinuity numbers
 	dashHeld   []span             // DASH source time held as a frozen picture (refused ad breaks): not listed in HLS
@@ -320,6 +321,10 @@ func (h *Hub) setCfg(c Content) bool {
 	}
 	if c.Tracks.AppAll != old.AppAll {
 		streamEvent(h.id, "info", "every quality for apps "+map[bool]string{true: "on", false: "off"}[c.Tracks.AppAll])
+		// an HLS source: its master is asked again with every quality, to relay them to the apps
+		if c.Tracks.AppAll && h.dash.Load() == nil && h.qrel.Load() == nil {
+			return true
+		}
 	}
 	if c.Tracks.Video == old.Video {
 		return false
@@ -463,6 +468,10 @@ func (h *Hub) stats(hls int) map[string]any {
 		if s := a.stats(h.cfg.Tracks.Adaptive); s != nil {
 			m["adaptive"] = s
 		}
+	}
+	if q := h.qrel.Load(); q != nil {
+		m["app_qualities"] = q.inUse()
+		mem["app_relay"] = q.bytes()
 	}
 	if ds := h.dash.Load(); ds != nil {
 		m["dash"] = ds.stats()
@@ -1190,7 +1199,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		if err != nil {
 			return nil, "", err
 		}
-		if c.Tracks.Adaptive {
+		if c.Tracks.Adaptive || c.Tracks.AppAll {
 			req.Header.Set(hdrQualities, "all") // a NexPanel channel opened to restreamers gives every quality
 		}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -1249,7 +1258,8 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		}
 		return v, hlsAudioURI(string(pl), final, v), nil
 	}
-	var abr *hlsABR // adaptive quality (hlsabr.go): a master with several qualities
+	var abr *hlsABR     // adaptive quality (hlsabr.go): a master with several qualities
+	var qrel *qualRelay // every quality for apps (qualrelay.go)
 	var master, masterAt string
 	// pick: the variant played (the one adaptive quality plays, at its address in this master)
 	pick := func(pl []byte, final string) (string, string, error) {
@@ -1258,6 +1268,9 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			return "", "", err
 		}
 		master, masterAt = string(pl), final
+		if qrel != nil {
+			qrel.set(master, final)
+		}
 		if abr != nil {
 			v = abr.reload(master, final, v)
 		}
@@ -1513,6 +1526,13 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			}
 			if len(data) == 0 {
 				return errors.New("segment is not MPEG-TS or fMP4")
+			}
+			// plain MPEG-TS qualities (a NexPanel channel giving this restreamer every quality): relayed to the apps
+			if qrel == nil && master != "" && c.Tracks.AppAll && s.mapURI == "" && (s.method == "" || s.method == "NONE") {
+				if qrel = newQualRelay(get, master, masterAt, c.Tracks.Video); qrel != nil {
+					h.qrel.Store(qrel)
+					defer h.qrel.Store(nil)
+				}
 			}
 			h.feed(data)
 			lastSeq, lastNew = n, time.Now()

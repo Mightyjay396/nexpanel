@@ -1521,3 +1521,5 @@ INSERT INTO settings(key, value) VALUES ('abr_apps', '""') ON CONFLICT (key) DO 
 -- 1.6.7 (GitHub #15): extra HTTP / HTTPS ports per server, and the ports of the main server the admin & reseller panel answers on (empty = every port)
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS extra_http_ports int[] NOT NULL DEFAULT '{}',
   ADD COLUMN IF NOT EXISTS extra_https_ports int[] NOT NULL DEFAULT '{}', ADD COLUMN IF NOT EXISTS panel_ports int[] NOT NULL DEFAULT '{}';
+-- 1.6.8: player API lists a movie / series in each of its categories (on, #16) or only in its main one (off)
+INSERT INTO settings(key, value) VALUES ('vod_extra_categories', 'true') ON CONFLICT (key) DO NOTHING;
