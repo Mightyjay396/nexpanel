@@ -633,3 +633,69 @@ func TestAppQualities(t *testing.T) {
 		t.Fatalf("no app set: the app gets %d qualities", c)
 	}
 }
+
+// an app viewer playing a lower quality changes nothing for the others: the channel keeps its own quality (adaptive
+// quality on, no switch), another app viewer keeps getting the top quality, other apps keep the top quality alone
+func TestAppLowDoesNotLowerOthers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(s *Settings) { s.ABRApps = "DuckTV/" })
+	o := newCencOrigin(t, 4000)
+	lo, _ := cencFixture(t, 400)
+	o.ladder = []*ladderRep{{"l", 400, 640, 360, lo}, {"h", 4000, 1280, 720, o.v}}
+	h := getHub(9862, Content{ID: 9862, Sources: []string{o.url()}, Enabled: true, DRMKeys: cencKID + ":" + cencKey,
+		Tracks: trackSel{Adaptive: true, AppAll: true}})
+	t.Cleanup(func() { stopHub(9862, true) })
+	ds := waitPlaying(t, h, 30*time.Second)
+	srv := rsServer(t, h, nil)
+	const app = "DuckTV/1.0 (Android)"
+	m, _ := getUA(t, srv.URL+"/nr.m3u8", app)
+	var vars []string
+	for _, l := range strings.Split(m, "\n") {
+		if strings.HasPrefix(l, "/hlsd/") {
+			vars = append(vars, l)
+		}
+	}
+	if len(vars) != 2 {
+		t.Fatalf("app master:\n%s", m)
+	}
+	hi, low := vars[0], vars[1]
+	last := func(v string) []byte {
+		pl, _ := getUA(t, srv.URL+v, app)
+		s := segRe.FindAllStringSubmatch(pl, -1)
+		if len(s) == 0 {
+			return nil
+		}
+		b, c := getUA(t, srv.URL+"/hlsd/nrtok/"+s[len(s)-1][0], app)
+		if c != 200 {
+			return nil
+		}
+		return []byte(b)
+	}
+	var lowN, hiN, lowB, hiB int
+	for end := time.Now().Add(25 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+		if b := last(low); b != nil {
+			lowN++
+			lowB = len(b)
+		}
+		if b := last(hi); b != nil {
+			hiN++
+			hiB = len(b)
+		}
+	}
+	if lowN < 10 || hiN < 10 {
+		t.Fatalf("segments: low %d high %d", lowN, hiN)
+	}
+	if hiB <= lowB*3 {
+		t.Fatalf("the top quality viewer got %d B segments, the low one %d B: not the top quality", hiB, lowB)
+	}
+	st := ds.abrStats()
+	if fmt.Sprint(st["playing"]) != "720p25" || fmt.Sprint(st["switches"]) != "0" {
+		t.Fatalf("the channel's own quality moved: %v", st)
+	}
+	om, _ := getUA(t, srv.URL+"/nr.m3u8", "TiviMate/5")
+	if strings.Count(om, "#EXT-X-STREAM-INF") != 1 || !strings.Contains(om, "RESOLUTION=1280x720") {
+		t.Fatalf("another app's master:\n%s", om)
+	}
+}

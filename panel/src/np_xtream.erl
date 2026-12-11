@@ -152,10 +152,10 @@ action(<<"get_vod_streams">>, P, L, Req) ->
            "'plot', plot, 'cast', cast_names, 'director', director, 'genre', genre, "
            "'release_date', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, 'youtube_trailer', trailer, "
            "'episode_run_time', coalesce(duration_min::text, ''), 'tmdb', coalesce(tmdb_id::text, ''), "
-           "'category_id', coalesce(category_id::text, ''), 'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
+           "'category_id', coalesce(cat::text, ''), 'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'container_extension', container, 'custom_sid', '', 'direct_source', CASE WHEN direct_source THEN source ELSE '' END, 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
-           "SELECT m.*, ", adult("m"), " AS adult, row_number() OVER (ORDER BY ", Order, ") AS rn FROM movies m WHERE m.enabled "
-           "AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR $2 = ANY(m.category_id || m.category_ids))) x"],
+           "SELECT m.*, k.cat, ", adult("m"), " AS adult, row_number() OVER (ORDER BY ", Order, ", k.ord) AS rn FROM movies m ", cats_of("m"), "WHERE m.enabled "
+           "AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
 action(<<"get_vod_info">>, P, L, Req) ->
@@ -188,12 +188,12 @@ action(<<"get_series">>, P, L, Req) ->
            "'last_modified', extract(epoch FROM created_at)::bigint::text, "
            "'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
            "'backdrop_path', CASE WHEN backdrop = '' THEN '[]'::json ELSE json_build_array(np_img(backdrop)) END, 'youtube_trailer', trailer, "
-           "'episode_run_time', coalesce(episode_run_time::text, ''), 'category_id', coalesce(category_id::text, ''), "
+           "'episode_run_time', coalesce(episode_run_time::text, ''), 'category_id', coalesce(cat::text, ''), "
            "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'tmdb', coalesce(tmdb_id::text, ''), 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
-           "SELECT s.*, ", adult("s"), " AS adult, row_number() OVER (ORDER BY ", by_year("s.", case by_bouquet() of true -> bq_order("series_ids", "s"); false -> "s.name" end),
-           ") AS rn FROM series s WHERE s.enabled "
-           "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR $2 = ANY(s.category_id || s.category_ids))) x"],
+           "SELECT s.*, k.cat, ", adult("s"), " AS adult, row_number() OVER (ORDER BY ", by_year("s.", case by_bouquet() of true -> bq_order("series_ids", "s"); false -> "s.name" end),
+           ", k.ord) AS rn FROM series s ", cats_of("s"), "WHERE s.enabled "
+           "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
 action(<<"get_series_info">>, P, L, Req) ->
@@ -276,11 +276,13 @@ by_year(A, Else) ->
         false -> Else
     end.
 
-%% a live channel is listed once in each of its categories, like XUI (k.cat; the main one first)
-live_cats() ->
-    "CROSS JOIN LATERAL unnest(CASE WHEN s.category_id IS NULL AND cardinality(s.category_ids) = 0 THEN ARRAY[NULL::bigint] "
-    "ELSE ARRAY(SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM unnest(array_remove(s.category_id || s.category_ids, NULL)) WITH ORDINALITY u(v, o) ORDER BY v, o) d ORDER BY o) END) "
-    "WITH ORDINALITY AS k(cat, ord) LEFT JOIN categories c ON c.id = k.cat ".
+%% a channel / movie / series (alias A) is listed once in each of its categories, like XUI (k.cat; the main one first):
+%% players such as XCIPTV file what they get by category_id alone, an extra category would stay empty
+cats_of(A) ->
+    ["CROSS JOIN LATERAL unnest(CASE WHEN ", A, ".category_id IS NULL AND cardinality(", A, ".category_ids) = 0 THEN ARRAY[NULL::bigint] "
+     "ELSE ARRAY(SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM unnest(array_remove(", A, ".category_id || ", A, ".category_ids, NULL)) WITH ORDINALITY u(v, o) ORDER BY v, o) d ORDER BY o) END) "
+     "WITH ORDINALITY AS k(cat, ord) "].
+live_cats() -> [cats_of("s"), "LEFT JOIN categories c ON c.id = k.cat "].
 
 %% a movie / series is adult content when its category or one of its extra categories is (parental control)
 adult(A) -> ["EXISTS (SELECT 1 FROM categories c WHERE c.id = ANY(", A, ".category_id || ", A, ".category_ids) AND c.is_adult)"].

@@ -3,6 +3,15 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.6
+
+### Fixed
+- **Player API: movies and series in several categories** (#16): `get_vod_streams` and `get_series` list a movie /
+  series once in each of its categories, with `category_id` set to that category (the main one first), like
+  `get_live_streams` already did. Players that file VOD by `category_id` alone (XCIPTV, Smarters...) showed the extra
+  categories (e.g. Year + Genre) empty; asking for an extra category now returns its movies / series with that
+  `category_id`. `category_ids` still lists them all; `get_vod_info` keeps the main category.
+
 ## 1.6.5
 
 ### Added
