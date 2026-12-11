@@ -3,6 +3,18 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.9
+
+### Changed
+- **Duplicate streams in legacy apps** (#18, like XC_VM's "Duplicate Streams in Legacy Apps"): Settings > Playlists &
+  API > Xtream API & playlists, for live channels, movies and series; it replaces 1.6.8's "List movies and series in
+  their extra categories". **Off by default, like XC_VM**: when an app asks the whole list, a channel, movie or series
+  of several categories is given once, in its main category, so All, Recently added and search show no doubles. An
+  app asking one category (`category_id`) always gets everything in it, extra categories included (#16). On: the
+  whole list gives the item once in each of its categories, for apps that file the whole list by category themselves
+  (XCIPTV…): every category is full there, and their All, Recently added and search show it once per category.
+  Note: live channels were listed once per category in the whole list until now; turn the setting on to keep that.
+
 ## 1.6.8
 
 ### Added

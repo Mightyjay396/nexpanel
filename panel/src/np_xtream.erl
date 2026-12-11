@@ -140,8 +140,8 @@ action(<<"get_live_streams">>, P, L, Req) ->
            "'epg_channel_id', nullif(epg_channel_id, ''), 'added', extract(epoch FROM created_at)::bigint::text, 'category_id', coalesce(cat::text, ''), "
            "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), 'custom_sid', '', 'tv_archive', CASE WHEN tv_archive THEN 1 ELSE 0 END, "
            "'direct_source', '', 'tv_archive_duration', CASE WHEN tv_archive THEN tv_archive_days ELSE 0 END, 'thumbnail', '', 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
-           "SELECT s.*, k.cat, coalesce(c.is_adult, false) AS adult, row_number() OVER (ORDER BY ", live_order(), ", k.ord) AS rn FROM streams s ", live_cats(),
-           "WHERE s.enabled AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
+           "SELECT s.*, k.cat, coalesce(c.is_adult, false) AS adult, row_number() OVER (ORDER BY ", live_order(), ", k.ord) AS rn FROM streams s ", dup_cats("s", P),
+           "LEFT JOIN categories c ON c.id = k.cat WHERE s.enabled AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
 action(<<"get_vod_streams">>, P, L, Req) ->
@@ -154,7 +154,7 @@ action(<<"get_vod_streams">>, P, L, Req) ->
            "'episode_run_time', coalesce(duration_min::text, ''), 'tmdb', coalesce(tmdb_id::text, ''), "
            "'category_id', coalesce(cat::text, ''), 'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'container_extension', container, 'custom_sid', '', 'direct_source', CASE WHEN direct_source THEN source ELSE '' END, 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
-           "SELECT m.*, k.cat, ", adult("m"), " AS adult, row_number() OVER (ORDER BY ", Order, ", k.ord) AS rn FROM movies m ", vod_cats("m"), "WHERE m.enabled "
+           "SELECT m.*, k.cat, ", adult("m"), " AS adult, row_number() OVER (ORDER BY ", Order, ", k.ord) AS rn FROM movies m ", dup_cats("m", P), "WHERE m.enabled "
            "AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
@@ -192,7 +192,7 @@ action(<<"get_series">>, P, L, Req) ->
            "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'tmdb', coalesce(tmdb_id::text, ''), 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
            "SELECT s.*, k.cat, ", adult("s"), " AS adult, row_number() OVER (ORDER BY ", by_year("s.", case by_bouquet() of true -> bq_order("series_ids", "s"); false -> "s.name" end),
-           ", k.ord) AS rn FROM series s ", vod_cats("s"), "WHERE s.enabled "
+           ", k.ord) AS rn FROM series s ", dup_cats("s", P), "WHERE s.enabled "
            "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
@@ -284,12 +284,14 @@ cats_of(A) ->
      "WITH ORDINALITY AS k(cat, ord) "].
 live_cats() -> [cats_of("s"), "LEFT JOIN categories c ON c.id = k.cat "].
 
-%% movies / series: once per category (#16), or with Settings > Movies and series > "List movies and series in their
-%% extra categories" off, once in their main category (apps that merge every category show each title once)
-vod_cats(A) ->
-    case np_db:setting(<<"vod_extra_categories">>) of
-        false -> ["CROSS JOIN LATERAL (SELECT coalesce(", A, ".category_id, ", A, ".category_ids[1]) AS cat, 1 AS ord) k "];
-        _ -> cats_of(A)
+%% Settings > Player API > "Duplicate streams in legacy apps" (#18, like XC_VM's show_category_duplicates): on, the whole
+%% list gives a channel / movie / series once in each of its categories (apps filing it by category_id themselves fill
+%% every category, their All / Recently added show it once per category); off, once in its main category. A category
+%% asked (category_id) always lists everything in it, extra categories included
+dup_cats(A, P) ->
+    case cat(P) =:= null andalso np_db:setting(<<"category_duplicates">>) =:= false of
+        true -> ["CROSS JOIN LATERAL (SELECT coalesce(", A, ".category_id, ", A, ".category_ids[1]) AS cat, 1::bigint AS ord) k "];
+        false -> cats_of(A)
     end.
 
 %% a movie / series is adult content when its category or one of its extra categories is (parental control)

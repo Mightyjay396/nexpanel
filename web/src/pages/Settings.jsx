@@ -37,6 +37,7 @@ const SECTIONS = {
     ["Xtream API & playlists", [
       { key: "api_container", label: "Default live output", type: "select", stringValue: true, placeholder: undefined, options: [{ value: "ts", label: "MPEG-TS (.ts)" }, { value: "m3u8", label: "HLS (.m3u8)" }], hint: "Used by get.php when the app does not ask for a format" },
       { key: "channel_order", label: "Channel order in apps", type: "select", stringValue: true, noEmpty: true, options: [{ value: "manual", label: "Category order, then channel order" }, { value: "bouquet", label: "Bouquet order (line's bouquets, then order inside each bouquet)" }], hint: "Like XUI: bouquet order follows the order set on each line/package and in Bouquets > Channel order" },
+      T("category_duplicates", "Duplicate streams in legacy apps", "Like XC_VM: when an app (player API) asks the whole list, a channel, movie or series of several categories is given once in each of them, so apps that file the list by category themselves (XCIPTV…) fill every category; their All, Recently added and search then show it once per category. Off: the whole list gives it once, in its main category. An app asking one category always gets everything in it."),
       T("disable_player_api", "Disable player API", "Blocks Xtream apps (TiviMate, Smarters…). Streams keep working."),
       T("disable_playlist", "Disable M3U download", "Blocks get.php playlists"),
       T("disable_xmltv", "Disable XMLTV guide", "Blocks xmltv.php"),
@@ -47,7 +48,6 @@ const SECTIONS = {
       T("movie_year_append", "Add the year to movie and series names", "\"Dune\" becomes \"Dune (2021)\" in apps, playlists, MAG and Enigma2"),
       T("vod_sort_year", "Movies and series by year", "Newest year first (2026, 2025…), then by title. Comes before \"Newest movies first\""),
       T("vod_sort_newest", "Newest movies first", "Last added first. Off: alphabetical order"),
-      T("vod_extra_categories", "List movies and series in their extra categories", "Apps (player API) get a movie or series once in each of its categories, so they fill every category (XCIPTV, Smarters…). Off: once, in its main category only, for apps whose Recently added or All lists show the extra copies twice"),
     ]],
   ]],
   performance: ["Performance", Gauge, [

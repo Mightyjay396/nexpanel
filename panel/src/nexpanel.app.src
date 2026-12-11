@@ -1,6 +1,6 @@
 {application, nexpanel, [
   {description, "NexPanel IPTV control plane"},
-  {vsn, "1.6.8"},
+  {vsn, "1.6.9"},
   {registered, [nexpanel_sup]},
   {mod, {nexpanel_app, []}},
   {applications, [kernel, stdlib, crypto, public_key, ssl, ssh, inets, xmerl, cowboy, epgsql, eredis]},
