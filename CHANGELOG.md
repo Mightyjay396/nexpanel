@@ -3,6 +3,22 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.12
+
+### Changed
+- HLS sources (.m3u8) cut a stuck segment like the big players: once the channel plays, a request with no answer for
+  10 s (hls.js, Shaka) or no byte for 8 s (ExoPlayer, XC VM) is asked again at once (before: up to 30 s on the last
+  picture, 20 s without an answer). A slow segment that keeps bringing bytes is never cut; opening a channel keeps the
+  usual timeouts (a provider starting its channel on demand can take a while).
+- HLS sources use the other proxies of their group like the DASH ones: a request whose proxy is down, or that brought
+  nothing by it, is asked again by another proxy of the group, which the channel keeps (before: an HLS channel stayed
+  stuck on a dead proxy). A proxy counts a failure only when another one answered in its place; 3 and it is set aside
+  5 min for every channel.
+
+### Fixed
+- Settings: the hint of "Retries per source" gives the real pace of a DASH channel without backup (asked again every
+  0.5 s, each attempt with 3 to 5 s).
+
 ## 1.6.11
 
 ### Changed

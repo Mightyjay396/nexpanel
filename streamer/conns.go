@@ -194,7 +194,7 @@ func closeConnsLocal(ids []string) {
 // engineVersion: the engine's own version, raised only when the engine code changes (an update that does not change
 // the engine leaves it running, channels stay on their sources). engineBuild: hash of the engine sources, set by the
 // release build (-ldflags "-X main.engineBuild=..."): the panel compares it to know whether an engine must be replaced.
-var engineVersion = "1.6.11"
+var engineVersion = "1.6.12"
 var engineBuild = "dev"
 
 var cpuPrev [2]uint64

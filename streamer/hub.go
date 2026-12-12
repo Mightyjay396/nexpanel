@@ -1240,7 +1240,8 @@ func shortErr(err error) error {
 // refuses (its token expired) is found again from src, like the DASH manifest.
 func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData func()) error {
 	defer h.hlsTarget.Store(0)
-	cl := chanClient(c.Proxy, c.ID)
+	hp := &hlsPaths{id: h.id, own: c.Proxy, alts: c.ProxyAlts}
+	var fast atomic.Bool // opened: hlsFirstByte / hlsIdle apply (hlspath.go)
 	// getW: u's body; watch (optional) sees the bytes as they come (read, total -1 unknown, elapsed, since the first
 	// byte) and can give up; wait: when the first byte came after the request
 	var wait time.Duration
@@ -1252,55 +1253,80 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		if c.Tracks.Adaptive || c.Tracks.AppAll {
 			req.Header.Set(hdrQualities, "all") // a NexPanel channel opened to restreamers gives every quality
 		}
+		p := hp.pick()
+		ps := pathOf(p)
+		ps.inflight.Add(1)
+		defer ps.inflight.Add(-1)
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		var silent, flowed atomic.Bool
+		var quiet *time.Timer
+		if fast.Load() {
+			quiet = time.AfterFunc(hlsFirstByte, func() { silent.Store(true); cancel() })
+			defer quiet.Stop()
+		}
 		t0 := time.Now()
-		resp, err := cl.Do(req.WithContext(rctx))
-		if err != nil {
-			return nil, "", shortErr(err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			e := newStatusErr(resp)
-			h.refused.note(e)
-			return nil, "", e
-		}
-		if err := npStatus(resp); err != nil {
-			return nil, "", err
-		}
-		if watch == nil {
-			b, err := readBody(resp, 64<<20)
-			return b, resp.Request.URL.String(), err
-		}
-		var b []byte
-		if resp.ContentLength > 0 && resp.ContentLength <= 64<<20 {
-			b = make([]byte, 0, resp.ContentLength)
-		}
-		buf := make([]byte, 32<<10)
-		var t1 time.Time
-		for {
-			n, err := resp.Body.Read(buf)
-			if n > 0 {
-				h.inAt.Store(time.Now().UnixMilli()) // a segment's bytes (only segments are read with watch)
-			}
-			if n > 0 && t1.IsZero() {
-				t1 = time.Now()
-				wait = t1.Sub(t0)
-			}
-			b = append(b, buf[:n]...)
-			if err == io.EOF {
-				return b, resp.Request.URL.String(), nil
-			}
+		b, final, err := func() ([]byte, string, error) {
+			resp, err := chanClient(p, c.ID).Do(req.WithContext(rctx))
 			if err != nil {
 				return nil, "", shortErr(err)
 			}
-			if len(b) > 64<<20 {
-				return nil, "", errors.New("segment over 64 MB")
+			defer resp.Body.Close()
+			if quiet != nil {
+				resp.Body = idleBody{resp.Body, quiet, hlsIdle, &flowed}
 			}
-			if !t1.IsZero() && !watch(len(b), resp.ContentLength, time.Since(t0), time.Since(t1)) {
-				return nil, "", errAbandon
+			if resp.StatusCode != 200 {
+				e := newStatusErr(resp)
+				h.refused.note(e)
+				return nil, "", e
+			}
+			if err := npStatus(resp); err != nil {
+				return nil, "", err
+			}
+			if watch == nil {
+				b, err := readBody(resp, 64<<20)
+				return b, resp.Request.URL.String(), err
+			}
+			var b []byte
+			if resp.ContentLength > 0 && resp.ContentLength <= 64<<20 {
+				b = make([]byte, 0, resp.ContentLength)
+			}
+			buf := make([]byte, 32<<10)
+			var t1 time.Time
+			for {
+				n, err := resp.Body.Read(buf)
+				if n > 0 {
+					h.inAt.Store(time.Now().UnixMilli()) // a segment's bytes (only segments are read with watch)
+				}
+				if n > 0 && t1.IsZero() {
+					t1 = time.Now()
+					wait = t1.Sub(t0)
+				}
+				b = append(b, buf[:n]...)
+				if err == io.EOF {
+					return b, resp.Request.URL.String(), nil
+				}
+				if err != nil {
+					return nil, "", shortErr(err)
+				}
+				if len(b) > 64<<20 {
+					return nil, "", errors.New("segment over 64 MB")
+				}
+				if !t1.IsZero() && !watch(len(b), resp.ContentLength, time.Since(t0), time.Since(t1)) {
+					return nil, "", errAbandon
+				}
+			}
+		}()
+		cut := err != nil && silent.Load() && ctx.Err() == nil
+		if cut { // asked again (getRetry), by another proxy of its group when there is one
+			if flowed.Load() {
+				err = fmt.Errorf("nothing for %d s", int(hlsIdle/time.Second))
+			} else {
+				err = fmt.Errorf("no answer for %d s", int(hlsFirstByte/time.Second))
 			}
 		}
+		hp.result(p, err, time.Since(t0), cut)
+		return b, final, err
 	}
 	get := func(u string) ([]byte, string, error) { return getW(u, nil) }
 	// pickTop: in a master, the variant of the channel's quality and its separate sound
@@ -1356,6 +1382,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 	if err != nil {
 		return err
 	}
+	fast.Store(true)
 	if master != "" {
 		if abr = newHLSABR(h, master, masterAt, media); abr != nil {
 			h.habr.Store(abr)
