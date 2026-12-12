@@ -84,6 +84,7 @@ type Hub struct {
 	fastAt     time.Time             // last reconnect made at once without counting an attempt (loop goroutine only)
 	dinits     map[string]*initEntry // DASH inits kept across reconnects to the same source (pull goroutine only)
 	dinitSrc   string
+	mpdMiss    string                    // the proxy the last DASH reconnect did not get its manifest by (backup.go; pull goroutine only)
 	abrLast    abrCarry                  // adaptive quality where the last connection was (pull goroutine only)
 	habr       atomic.Pointer[hlsABR]    // adaptive quality of the HLS source playing (hlsabr.go)
 	qrel       atomic.Pointer[qualRelay] // every quality of the HLS source relayed to the apps (qualrelay.go)
@@ -94,6 +95,9 @@ type Hub struct {
 	tracks     atomic.Value
 	lastUse    atomic.Int64
 	lastData   atomic.Int64
+	inAt       atomic.Int64 // unix ms: when media bytes last came from the source (backup.go)
+	hlsAt      hlsResume    // where the last HLS pull stopped (the pull's goroutine only)
+	dueAt      atomic.Int64 // unix ms: when the next media is due (HLS: a segment after the last one; backup.go)
 	hlsTarget  atomic.Int64 // an HLS source's segment duration (s): its data comes a segment at a time
 	playsUntil atomic.Int64 // unix ms: a DASH output goes out a prebuffer ahead, the viewers have picture until then
 	bytesIn    atomic.Int64
@@ -599,6 +603,8 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 	go h.meter(ctx)
 	go h.outageWatch(ctx)
 	wasOnline := false
+	var quick time.Duration // this attempt is a reconnect: it has that long to bring media (backup.go)
+	quickN := 0             // a DASH channel without backup: its reconnects in a row that brought nothing
 	for ctx.Err() == nil {
 		if h.peerFirst() {
 			if peerRelease(h.id) {
@@ -646,7 +652,12 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		h.via.Store(&via)
 		h.rawIn.Store(c.Relay != "" && src == c.Relay)
 		h.seg.reset()
-		pctx, pcancel := context.WithCancel(ctx)
+		pctx, cut := context.WithCancelCause(ctx)
+		pcancel := func() { cut(nil) }
+		var why atomic.Pointer[string] // stallWatch ended it: why
+		go h.stallWatch(pctx, cut, quick, len(list) == 1, &why)
+		wasQuick := quick > 0
+		quick = 0
 		var back atomic.Bool
 		if idx > 0 && (cfg().PriorityBackup || c.Relay != "") {
 			go h.probePrimary(pctx, c, pcancel, &back)
@@ -690,6 +701,9 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			msg = err.Error()
 		}
 		hard := err != nil && hardErr(err)
+		if w := why.Load(); w != nil {
+			msg, hard = *w, false
+		}
 		h.reconns.Add(1)
 		h.mu.Lock()
 		h.lastHard, h.lastKind = hard, failKind(err)
@@ -703,11 +717,34 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			h.tries = 0 // it played a while: its attempts start afresh
 			h.mu.Unlock()
 		}
-		// it played for a while and dropped (provider closes, network blip): reconnect at once, viewers keep their connection.
-		// With backup sources, not when it stalled (nothing came for the stall time) or dropped a moment ago already: that is
-		// a failed attempt, so a source that keeps falling gives way to the backups instead of being asked again forever
-		if !upAt.IsZero() && time.Since(upAt) > 5*time.Second && cfg().fastReconnect() && (len(list) == 1 ||
-			!hard && time.Now().Unix()-h.lastData.Load() <= 3 && time.Since(h.fastAt) > time.Minute) {
+		if len(list) > 1 {
+			// backup sources (backup.go): a source that played and stalled or dropped is asked again at once, the viewers
+			// keep their connection; not once it refused, fell again within a minute, or is that reconnect (nothing
+			// within reconnectWait): those give way to the next source at once
+			if !wasQuick && !upAt.IsZero() && !hard && cfg().fastReconnect() && time.Since(h.fastAt) > time.Minute {
+				h.fastAt = time.Now()
+				quick = reconnectWait
+				streamEvent(h.id, "warning", fmt.Sprintf("%s: %s (played %s), reconnecting", c.srcName(idx), msg, time.Since(upAt).Round(time.Second)))
+				continue
+			}
+		} else if h.kind.Load() == "dash" && !hard && cfg().fastReconnect() && (wasQuick || !upAt.IsZero()) && time.Since(time.UnixMilli(h.inAt.Load())) < dashQuickFor {
+			// a DASH channel without backup that stalled or dropped: asked again at once, then every 0.5 s while nothing
+			// comes, each attempt with 3 to 5 s to bring media (not a minute waiting on a segment), for dashQuickFor
+			// since the source last gave something: a source back is playing again within seconds
+			if wasQuick {
+				quickN++
+				sleepCtx(ctx, 500*time.Millisecond)
+			} else {
+				quickN = 0
+				streamEvent(h.id, "warning", fmt.Sprintf("%s: %s, reconnecting", c.srcName(idx), msg))
+			}
+			quick = min(reconnectWait+time.Duration(quickN)*time.Second, 5*time.Second)
+			if quickN%10 == 9 {
+				quick = 10 * time.Second // now and then a longer one: a source slow to answer still gets in
+			}
+			continue
+		} else if !upAt.IsZero() && time.Since(upAt) > 5*time.Second && cfg().fastReconnect() {
+			// it played for a while and dropped (provider closes, network blip): reconnect at once, viewers keep their connection
 			h.fastAt = time.Now()
 			streamEvent(h.id, "warning", fmt.Sprintf("%s dropped after %s (%s), reconnecting", c.srcName(idx), time.Since(upAt).Round(time.Second), msg))
 			sleepCtx(ctx, 200*time.Millisecond)
@@ -716,7 +753,7 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		s := cfg()
 		rt := max(1, s.ReconnTries)
 		if len(list) > 1 {
-			rt = 1 // backup sources: a stalled or failed source gives way at once (a mere drop was reconnected above)
+			rt = 1 // backup sources: a failed source gives way at once (it was asked again above when it had played)
 		}
 		h.mu.Lock()
 		h.tries++
@@ -752,6 +789,9 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			// ever, like the open source restreamers; a viewer arriving still makes a new attempt at once
 			delay = min(2*time.Minute, max(delay, time.Second)<<min(h.tries/(rt*len(list)), 7))
 		}
+		if s.DownRetry <= 0 && time.Since(time.UnixMilli(h.inAt.Load())) < dashQuickFor {
+			delay = min(delay, retryMax) // it played a moment ago: like XC VM, never more than 8 s between attempts
+		}
 		switch {
 		case h.tries < rt*len(list) && (hard || len(list) > 1):
 			delay = 0 // a backup source has not been tried yet
@@ -762,22 +802,6 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		h.mu.Unlock()
 		h.nap(ctx, delay)
 	}
-}
-
-// backups: the channel has another source to go to
-func (h *Hub) backups() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.cfg.srcList()) > 1
-}
-
-// stallWith: how long without anything new before a source counts as stalled: base (the stall timeout); with a backup
-// source to go to, as soon as it is clearly late: 2 segments (seg) + 2 s, floor at least, never more than base
-func (h *Hub) stallWith(base, seg, floor time.Duration) time.Duration {
-	if !h.backups() {
-		return base
-	}
-	return min(base, max(2*seg+2*time.Second, floor))
 }
 
 // retryAfter: go2rtc's pace for a source that keeps failing, by attempt after the first round: 1 s five times, 5 s
@@ -1109,7 +1133,7 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 
 // copyTS aligns to 188-byte packets, feeds ring + segmenter, cancels on stall
 func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader, onData func()) error {
-	stall := h.stallWith(time.Duration(cfg().StallTimeout)*time.Second, 3*time.Second, 8*time.Second) // a TS stream sends all the time
+	stall := time.Duration(cfg().StallTimeout) * time.Second
 	timer := time.AfterFunc(stall, cancel)
 	defer timer.Stop()
 	buf := make([]byte, 188*512)
@@ -1119,6 +1143,7 @@ func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader
 		n, err := r.Read(buf)
 		if n > 0 {
 			timer.Reset(stall)
+			h.inAt.Store(time.Now().UnixMilli()) // the parent's keepalive too: it handles its own source
 			pend = append(pend, buf[:n]...)
 			for len(pend) >= 188 && pend[0] != 0x47 {
 				i := indexSync(pend)
@@ -1255,6 +1280,9 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		var t1 time.Time
 		for {
 			n, err := resp.Body.Read(buf)
+			if n > 0 {
+				h.inAt.Store(time.Now().UnixMilli()) // a segment's bytes (only segments are read with watch)
+			}
 			if n > 0 && t1.IsZero() {
 				t1 = time.Now()
 				wait = t1.Sub(t0)
@@ -1368,6 +1396,10 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 	ks := parseKeys(c.DRMKeys)
 	var mux *tsMuxer
 	var lastSeq int64 = -1
+	if r := h.hlsAt; r.src == src && time.Since(r.at) < time.Minute {
+		lastSeq = r.seq // a reconnect: on after the last segment played (a playlist that stopped moving brings nothing new)
+	}
+	defer func() { h.hlsAt = hlsResume{src, lastSeq, time.Now()} }()
 	lastNew := time.Now()
 	first := true
 	refused := 0
@@ -1397,8 +1429,8 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		body := string(pl)
 		seq, segs, target := parseMedia(body, final)
 		h.hlsTarget.Store(int64(target))
-		if lastSeq >= 0 && len(segs) > 0 && seq+int64(len(segs)) < lastSeq-int64(len(segs)) {
-			lastSeq = -1 // the provider restarted its numbering: carry on from its live edge
+		if lastSeq >= 0 && len(segs) > 0 && (seq+int64(len(segs)) < lastSeq-int64(len(segs)) || first && seq > lastSeq+1) {
+			lastSeq = -1 // the provider restarted its numbering, or a reconnect far behind: carry on from its live edge
 		}
 		if lastSeq < 0 && len(segs) > 3 {
 			seq += int64(len(segs) - 3)
@@ -1418,7 +1450,9 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			t0 := time.Now()
 			wait = 0
 			down := -1 // adaptive quality gave this download up for that quality
-			fetch := get
+			fetch := func(u string) ([]byte, string, error) {
+				return getW(u, func(int, int64, time.Duration, time.Duration) bool { return true })
+			}
 			if abr != nil && !first {
 				fetch = func(u string) ([]byte, string, error) {
 					return getW(u, func(n int, total int64, el, flow time.Duration) bool {
@@ -1543,7 +1577,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 				data = alignTS(data)
 				if aud != nil {
 					// the sound stopped and no fresh address brought it back: down like the video would be
-					if aud.silentFor() > h.stallWith(stall+time.Duration(target)*time.Second, time.Duration(target)*time.Second, 6*time.Second) {
+					if aud.silentFor() > stall+time.Duration(target)*time.Second {
 						return errors.New("separate audio: no new segments (stalled)")
 					}
 					data = aud.merge(ctx, data)
@@ -1561,6 +1595,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			}
 			h.feed(data)
 			lastSeq, lastNew = n, time.Now()
+			h.dueAt.Store(lastNew.Add(sdur).UnixMilli()) // the next segment comes about a segment later
 			if first {
 				first = false
 				onData()
@@ -1578,7 +1613,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		if strings.Contains(body, "#EXT-X-ENDLIST") {
 			return errors.New("playlist ended")
 		}
-		if time.Since(lastNew) > h.stallWith(stall+time.Duration(target)*time.Second, time.Duration(target)*time.Second, 6*time.Second) {
+		if time.Since(lastNew) > stall+time.Duration(target)*time.Second {
 			return errors.New("no new segments (stalled)")
 		}
 		sleepCtx(ctx, time.Duration(max(1, target/2))*time.Second)

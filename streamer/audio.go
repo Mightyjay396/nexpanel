@@ -96,7 +96,7 @@ func adtsFrame(b []byte) (size, samples, rate int) {
 
 // pullAudio frames the audio stream and muxes it (PAT/PMT every second so players and the HLS segmenter can join)
 func (h *Hub) pullAudio(ctx context.Context, cancel context.CancelFunc, r io.Reader, codec string, onData func()) error {
-	stall := h.stallWith(time.Duration(cfg().StallTimeout)*time.Second, 3*time.Second, 8*time.Second)
+	stall := time.Duration(cfg().StallTimeout) * time.Second
 	timer := time.AfterFunc(stall, cancel)
 	defer timer.Stop()
 	tr := &mp4Track{kind: "soun", codec: codec, raw: true}
@@ -114,6 +114,7 @@ func (h *Hub) pullAudio(ctx context.Context, cancel context.CancelFunc, r io.Rea
 		n, err := r.Read(tmp)
 		if n > 0 {
 			timer.Reset(stall)
+			h.inAt.Store(time.Now().UnixMilli())
 			buf = append(buf, tmp[:n]...)
 			// skip ID3 tags
 			if len(buf) >= 10 && buf[0] == 'I' && buf[1] == 'D' && buf[2] == '3' {

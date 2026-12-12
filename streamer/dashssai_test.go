@@ -142,6 +142,7 @@ type ssaiSrc struct {
 	splice  bool   // programme numbered ($Number$) with a short segment where the break starts, like a real encoder
 	// a frozen tunnel: the programme's requests get no answer from stallFrom until stallTo (presentation time, s)
 	stallFrom, stallTo float64
+	stallDead          bool // the frozen requests never get an answer (a dead connection), only the new ones after stallTo
 	// a tunnel that resets: the programme's requests get their connection closed from resetFrom until resetTo
 	resetFrom, resetTo float64
 }
@@ -239,10 +240,14 @@ func (s *ssaiSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	n := s.hit(p)
 	if t := s.now(); strings.HasPrefix(p, "/c/") && t >= s.stallFrom && t < s.stallTo {
+		wait := time.Duration((s.stallTo - t) * float64(time.Second))
+		if s.stallDead {
+			wait = time.Hour
+		}
 		select {
 		case <-r.Context().Done():
 			return
-		case <-time.After(time.Duration((s.stallTo - t) * float64(time.Second))):
+		case <-time.After(wait):
 		}
 	}
 	if t := s.now(); strings.HasPrefix(p, "/c/") && t >= s.resetFrom && t < s.resetTo {

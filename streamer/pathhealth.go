@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,6 +112,9 @@ func bestPath(ps []string, not string) (string, bool) {
 // primaryPath: the channel's own proxy, unless it is set aside (then the least loaded of its group)
 func (d *dashSession) primaryPath() string {
 	ps := d.pathsOf()
+	if d.pin != "" && slices.Contains(ps, d.pin) && !pathOf(d.pin).excluded() {
+		return d.pin
+	}
 	if len(ps) == 1 || !pathOf(ps[0]).excluded() {
 		return ps[0]
 	}

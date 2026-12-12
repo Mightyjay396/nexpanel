@@ -6,11 +6,20 @@ version from its section below.
 ## 1.6.11
 
 ### Changed
-- **Backup sources take over in seconds**: a channel with backup sources no longer tries a stalled or failing source 3
-  times (Settings > Retries per source, about 2 minutes with the 15 s stall timeout): it goes to the next source at
-  once, and it calls a source stalled as soon as 2 segments are late (6 s at least for HLS, 8 s for MPEG-TS and DASH)
-  instead of the stall timeout. A source that merely dropped after playing is still reconnected once first, and the
-  viewers keep their connection while the backup starts. Channels with a single source keep the settings as before.
+- **Backup sources, like XC VM, in seconds and only when sure** (MPEG-TS, HLS, DASH, audio): a source counts as stalled
+  once nothing at all came for 8 s past when something was due (HLS: the next segment; a slow download still brings
+  data, so a slow segment never switches) and the viewers' buffer is empty (DASH: under 5 s ready). It is then asked
+  again once, with 3 s to bring something, and the next source starts at once otherwise (about 11 s from the last byte
+  instead of 3 attempts of 15 s: about 1 minute with the default settings); the viewers keep their connection. A source that refused, or stalls
+  again within a minute, gives way at once. A reconnected HLS source goes on after the last segment played: a playlist
+  that stopped moving brings nothing new and gives way.
+- **DASH without backup comes back within seconds**: once its buffer runs out with nothing coming, it is asked again at
+  once, then every 0.5 s, each attempt with 3 to 5 s to bring something (instead of waiting a minute on a segment, then
+  longer and longer): it plays again seconds after its source is back (10 min of that after the last data, then the
+  usual pace). A reconnect that does not even get the manifest by its proxy (a proxy that hangs gives no error to fail
+  over on) has the next one go by another proxy of its group; 3 such in a row set that proxy aside 5 min.
+- **At most 8 s between attempts within 10 min of the last data** (all channels, like XC VM's puller), instead of up to
+  2 minutes once every source failed; Settings > Down channel retry still sets its own pace.
 - **The picture comes back seconds after the source** (DASH): an output that ran dry close to live resumes once the
   viewers' prebuffer + 8 s are published again, instead of holding its frozen picture (up to 30 s) until the whole
   buffer (dash_buffer_s) is rebuilt. It goes on with that margin to live.

@@ -983,16 +983,16 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 	defer cancel()
 	t0 := time.Now()
 	var bw *bwEst
-	var seen *atomic.Int64
+	var seen, in *atomic.Int64
 	if e != nil {
-		seen = &e.got
+		seen, in = &e.got, d.srcIn
 		if e.rep.Load() != nil {
 			bw = &d.bw
 		}
 	}
 	if !d.keys.empty() && !cfg().hedgeClearKey() {
 		b, err := d.via(primary, func() ([]byte, error) {
-			return d.fetch(ctx, chanClient(primary, d.c.ID), u, rng, &fetchProgress{bw: bw, seen: seen})
+			return d.fetch(ctx, chanClient(primary, d.c.ID), u, rng, &fetchProgress{bw: bw, seen: seen, in: in})
 		})
 		d.pathResult(primary, err, time.Since(t0))
 		return b, err
@@ -1003,7 +1003,7 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 		hedge bool
 	}
 	ch := make(chan res, 2)
-	pr := &fetchProgress{bw: bw, seen: seen}
+	pr := &fetchProgress{bw: bw, seen: seen, in: in}
 	go func() {
 		b, err := d.via(primary, func() ([]byte, error) { return d.fetch(ctx, chanClient(primary, d.c.ID), u, rng, pr) })
 		ch <- res{b, err, false}
@@ -1067,7 +1067,7 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 			go func() {
 				defer d.hedgeDone()
 				b, err := d.via(hp, func() ([]byte, error) {
-					return d.fetch(ctx, hedgeClient(hp), u, rng, &fetchProgress{bw: bw, seen: seen})
+					return d.fetch(ctx, hedgeClient(hp), u, rng, &fetchProgress{bw: bw, seen: seen, in: in})
 				})
 				ch <- res{b, err, true}
 			}()
@@ -1080,6 +1080,7 @@ type fetchProgress struct {
 	got, total, last atomic.Int64  // bytes received, Content-Length (-1: not given), when the last byte came
 	bw               *bwEst        // a video download: its bytes feed the channel's bandwidth as they come
 	seen             *atomic.Int64 // the segment's bytes received so far, all its requests together
+	in               *atomic.Int64 // a media segment: when its bytes come (Hub.inAt)
 	first            func()        // its first byte came (set by fetch when bw is)
 }
 
@@ -1208,6 +1209,9 @@ func readQuiet(resp *http.Response, limit int64, quiet *time.Timer, pr *fetchPro
 				pr.last.Store(time.Now().UnixNano())
 				if pr.seen != nil {
 					pr.seen.Add(int64(k))
+				}
+				if pr.in != nil {
+					pr.in.Store(time.Now().UnixMilli())
 				}
 				if pr.bw != nil {
 					pr.first()
@@ -1428,7 +1432,7 @@ func (h *Hub) pullDASH(ctx context.Context, src, at string, c *Content, onData f
 	if at != src {
 		ds.mpdAt = at
 	}
-	ds.ctx, ds.onKID, ds.srcRefused = ctx, h.noteKID, &h.refused
+	ds.ctx, ds.onKID, ds.srcRefused, ds.srcIn = ctx, h.noteKID, &h.refused, &h.inAt
 	if h.dinitSrc == src {
 		maps.Copy(ds.inits, h.dinits) // a reconnect: the inits already had are not asked again
 		if c.Tracks.Adaptive {
@@ -1444,9 +1448,18 @@ func (h *Hub) pullDASH(ctx context.Context, src, at string, c *Content, onData f
 	go ds.sweeper(ctx)
 	bridged := h.bridge(ctx) // a reconnect: the viewers keep the picture while the manifest is asked again
 	defer bridged()
+	if h.mpdMiss != "" {
+		if alt, ok := bestPath(ds.pathsOf(), h.mpdMiss); ok {
+			ds.pin = alt // the last reconnect got nothing by that proxy: this one goes by another of the group
+		}
+	}
 	if err := ds.refresh(ctx); err != nil {
+		if errors.Is(context.Cause(ctx), errStalled) {
+			h.mpdMiss = ds.blameProxy()
+		}
 		return err
 	}
+	h.mpdMiss = ""
 	h.dash.Store(ds)
 	defer h.dash.CompareAndSwap(ds, nil)
 	p := &dashPull{h: h, ds: ds, src: src, slots: ds.tsSlots(), onData: onData, first: true, lastOK: time.Now()}
@@ -1522,8 +1535,7 @@ func (p *dashPull) run(ctx context.Context) error {
 			if !ds.isLive() {
 				return errors.New("source ended")
 			}
-			// with a backup source: as soon as 2 segments are late (8 s at least), the viewers keep their buffer meanwhile
-			if time.Since(ds.edgeMoved()) > p.h.stallWith(stall+10*time.Second, pieceDur(lead), 8*time.Second) {
+			if time.Since(ds.edgeMoved()) > stall+10*time.Second {
 				if err := p.errs.get(); err != nil {
 					return err
 				}
@@ -2356,12 +2368,4 @@ func (p *dashPull) addAudio(batch []muxSample, k int, ap piece, tr *mp4Track, ss
 
 func (d *dashSession) fetchOnce(ctx context.Context, cl *http.Client, u, rng string) ([]byte, error) {
 	return d.fetch(ctx, cl, u, rng, nil)
-}
-
-// pieceDur: the length of the newest segment of a line (0: none yet)
-func pieceDur(l []piece) time.Duration {
-	if len(l) == 0 {
-		return 0
-	}
-	return time.Duration(l[len(l)-1].end-l[len(l)-1].start) * time.Second / 90000
 }

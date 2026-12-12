@@ -71,9 +71,10 @@ func TestDashBufferRidesOutStall(t *testing.T) {
 	}
 }
 
-// an outage longer than the buffer + the stall timeout but shorter than the buffer's wait: the channel keeps its session
-// and its position on the last picture (no restart: no new manifest / init / keys) and plays on from where it stopped
-func TestDashKeepsSessionThroughOutage(t *testing.T) {
+// an outage longer than the buffer: once the buffer runs out the channel is asked again every few seconds (backup.go,
+// like a source without backup), keeps its position on the last picture, and plays on from where it stopped seconds
+// after the source is back
+func TestDashBackThroughOutage(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real time")
 	}
@@ -105,10 +106,10 @@ func TestDashKeepsSessionThroughOutage(t *testing.T) {
 			last, since = p, time.Now()
 		}
 	}
-	t.Logf("50 s outage, 30 s buffer: %d failures, %d rebuffers, same session %v, picture back %.1f s after the source",
+	t.Logf("50 s outage, 30 s buffer: %d reconnects, %d rebuffers, same session %v, picture back %.1f s after the source",
 		h.fails.Load()-fails, ds.st.rebuffered.Load()-reb, h.dash.Load() == ds, resumed.Seconds())
-	if h.fails.Load() != fails || h.dash.Load() != ds || ds.st.rebuffered.Load() == reb || resumed == 0 || resumed > 4*time.Second {
-		t.Fatalf("restarted or late: %d failures, same session %v, back after %v", h.fails.Load()-fails, h.dash.Load() == ds, resumed)
+	if resumed == 0 || resumed > 4*time.Second {
+		t.Fatalf("picture back %v after the source", resumed)
 	}
 }
 

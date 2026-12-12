@@ -16,104 +16,150 @@ import (
 	"time"
 )
 
-// with a backup source a stalled source counts as down once clearly late; alone it keeps the stall timeout
-func TestStallWith(t *testing.T) {
-	one := &Hub{cfg: Content{Sources: []string{"http://a/1.ts"}}}
-	two := &Hub{cfg: Content{Sources: []string{"http://a/1.ts", "http://b/2.ts"}}}
-	for _, c := range []struct {
-		h             *Hub
-		base, seg, fl time.Duration
-		want          time.Duration
-	}{
-		{one, 19 * time.Second, 4 * time.Second, 6 * time.Second, 19 * time.Second},
-		{two, 19 * time.Second, 4 * time.Second, 6 * time.Second, 10 * time.Second},
-		{two, 19 * time.Second, time.Second, 6 * time.Second, 6 * time.Second},
-		{two, 25 * time.Second, 2 * time.Second, 8 * time.Second, 8 * time.Second},
-		{two, 7 * time.Second, 6 * time.Second, 6 * time.Second, 7 * time.Second},
-	} {
-		if got := c.h.stallWith(c.base, c.seg, c.fl); got != c.want {
-			t.Fatalf("stallWith(%s, %s, %s) with %d sources = %s, want %s", c.base, c.seg, c.fl, len(c.h.cfg.Sources), got, c.want)
-		}
-	}
+// srcOf: the source a hub plays (0: the first)
+func srcOf(h *Hub) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.srcIdx
 }
 
-// the production settings (3 attempts, 15 s stall): an MPEG-TS source that freezes gives way to the backup in
-// seconds (before: 3 stalls of 15 s, about 2 min), with a single connection to it
-func TestBackupFastOnTSFreeze(t *testing.T) {
-	if testing.Short() {
-		t.Skip("real time")
-	}
-	testSettings(t, func(st *Settings) { st.StallTimeout, st.ReconnTries, st.ReconnDelay = 15, 3, 3 })
+// tsServer: an MPEG-TS source; play(n) says how connection n (1, 2...) goes: bytes per second for how long (then
+// nothing, the connection left open), or refuse
+type tsPlan struct {
+	rate   int           // bytes per second
+	for_   time.Duration // then nothing
+	refuse bool
+}
+
+func tsServer(t *testing.T, plan func(n int) tsPlan) (*httptest.Server, *atomic.Int32) {
 	gen := &tsGen{}
+	var mu sync.Mutex
 	var conns atomic.Int32
-	quit := make(chan struct{})
-	frozeAt := make(chan time.Time, 1)
-	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if conns.Add(1) > 1 {
-			<-r.Context().Done() // asked again: nothing at all
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pl := plan(int(conns.Add(1)))
+		if pl.refuse {
+			http.Error(w, "gone", http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "video/mp2t")
-		for t0 := time.Now(); time.Since(t0) < 6*time.Second && r.Context().Err() == nil; {
-			w.Write(gen.second(250000))
-			w.(http.Flusher).Flush()
-			time.Sleep(time.Second)
+		for t0 := time.Now(); time.Since(t0) < pl.for_ && r.Context().Err() == nil; {
+			mu.Lock()
+			b := gen.second(pl.rate)
+			mu.Unlock()
+			for len(b) > 0 && r.Context().Err() == nil { // at its rate, a little at a time
+				k := min(len(b), max(188, pl.rate/10/188*188))
+				if _, err := w.Write(b[:k]); err != nil {
+					return
+				}
+				w.(http.Flusher).Flush()
+				b = b[k:]
+				time.Sleep(100 * time.Millisecond)
+			}
 		}
-		frozeAt <- time.Now()
-		select {
-		case <-r.Context().Done():
-		case <-quit:
-		}
+		<-r.Context().Done()
 	}))
-	defer flaky.Close()
-	defer close(quit)
-	good := httptest.NewServer(tsSource(t))
-	defer good.Close()
-	h := getHub(990501, Content{Sources: []string{flaky.URL + "/a.ts", good.URL + "/b.ts"}, Enabled: true, AlwaysOn: true})
-	defer stopHub(990501, true)
-	var froze time.Time
-	select {
-	case froze = <-frozeAt:
-	case <-time.After(20 * time.Second):
-		t.Fatal("source 1 never played")
-	}
-	for time.Since(froze) < 30*time.Second {
-		time.Sleep(250 * time.Millisecond)
-		h.mu.Lock()
-		idx := h.srcIdx
-		h.mu.Unlock()
-		if idx == 1 && h.status() == "online" {
-			d := time.Since(froze)
-			if d > 12*time.Second {
-				t.Fatalf("backup playing %s after the freeze, want about 8 s", d.Round(time.Second))
-			}
-			if n := conns.Load(); n != 1 {
-				t.Fatalf("%d connections to the frozen source, want 1 (no retry on it first)", n)
-			}
-			t.Logf("backup playing %s after the freeze", d.Round(100*time.Millisecond))
-			return
-		}
-	}
-	t.Fatal("still on the frozen source 30 s after it froze")
+	t.Cleanup(srv.Close)
+	return srv, &conns
 }
 
-// an HLS source (2 s segments) whose playlist stops moving: the backup plays within seconds; a viewer stays connected
-func TestBackupFastOnHLSFreeze(t *testing.T) {
+// switchedAfter: how long after from the hub plays source idx (fails after limit)
+func switchedAfter(t *testing.T, h *Hub, idx int, from time.Time, limit time.Duration) time.Duration {
+	for time.Since(from) < limit {
+		time.Sleep(200 * time.Millisecond)
+		if srcOf(h) == idx && h.status() == "online" {
+			return time.Since(from)
+		}
+	}
+	t.Fatalf("still on source %d %s after", srcOf(h)+1, limit)
+	return 0
+}
+
+// like XC VM's puller: an MPEG-TS source that freezes counts as stalled after 8 s without a byte, is asked again once
+// (3 s to bring something), then the backup plays: about 11 s, 2 connections to the frozen source
+func TestBackupTSFreeze(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real time")
 	}
 	testSettings(t, func(st *Settings) { st.StallTimeout, st.ReconnTries, st.ReconnDelay = 15, 3, 3 })
+	var froze atomic.Int64
+	bad, conns := tsServer(t, func(n int) tsPlan {
+		if n == 1 {
+			return tsPlan{rate: 250000, for_: 6 * time.Second}
+		}
+		return tsPlan{} // asked again: connected, nothing at all
+	})
+	good := httptest.NewServer(tsSource(t))
+	defer good.Close()
+	h := getHub(990501, Content{Sources: []string{bad.URL + "/a.ts", good.URL + "/b.ts"}, Enabled: true, AlwaysOn: true})
+	defer stopHub(990501, true)
+	for t0 := time.Now(); h.status() != "online"; time.Sleep(100 * time.Millisecond) {
+		if time.Since(t0) > 10*time.Second {
+			t.Fatal("source 1 never played")
+		}
+	}
+	for froze.Load() == 0 {
+		if in := h.inAt.Load(); in > 0 && time.Since(time.UnixMilli(in)) > 300*time.Millisecond {
+			froze.Store(in)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	d := switchedAfter(t, h, 1, time.UnixMilli(froze.Load()), 30*time.Second)
+	t.Logf("backup playing %s after the last byte, %d connections to the frozen source", d.Round(100*time.Millisecond), conns.Load())
+	if d < 10*time.Second || d > 14*time.Second {
+		t.Fatalf("backup after %s, want about 11 s (8 s without a byte + 3 s for the reconnect)", d.Round(time.Second))
+	}
+	if n := conns.Load(); n != 2 {
+		t.Fatalf("%d connections to the frozen source, want 2 (asked again once)", n)
+	}
+}
+
+// a source that stalls but answers again at once stays: no backup
+func TestBackupTSReconnectKeeps(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	bad, conns := tsServer(t, func(n int) tsPlan {
+		if n == 1 {
+			return tsPlan{rate: 250000, for_: 5 * time.Second}
+		}
+		return tsPlan{rate: 250000, for_: time.Hour}
+	})
+	good := httptest.NewServer(tsSource(t))
+	defer good.Close()
+	h := getHub(990505, Content{Sources: []string{bad.URL + "/a.ts", good.URL + "/b.ts"}, Enabled: true, AlwaysOn: true})
+	defer stopHub(990505, true)
+	time.Sleep(25 * time.Second)
+	if srcOf(h) != 0 || conns.Load() != 2 {
+		t.Fatalf("on source %d with %d connections to source 1, want source 1 asked again once and kept", srcOf(h)+1, conns.Load())
+	}
+}
+
+// a slow source (bytes still coming, a trickle) never gives way to the backup
+func TestBackupTSSlowKeeps(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	bad, conns := tsServer(t, func(n int) tsPlan { return tsPlan{rate: 3760, for_: time.Hour} }) // 2 packets every 100 ms
+	good := httptest.NewServer(tsSource(t))
+	defer good.Close()
+	h := getHub(990506, Content{Sources: []string{bad.URL + "/a.ts", good.URL + "/b.ts"}, Enabled: true, AlwaysOn: true})
+	defer stopHub(990506, true)
+	time.Sleep(25 * time.Second)
+	if srcOf(h) != 0 || conns.Load() != 1 {
+		t.Fatalf("on source %d with %d connections to the slow source, want it kept", srcOf(h)+1, conns.Load())
+	}
+}
+
+// hlsServer: an HLS source of 2 s segments, live from start; frozen (its playlist stops moving) from freezeAt; slow:
+// the segments after slowAt come in over slowFor (bytes all along)
+func hlsServer(t *testing.T, freezeAt, slowAt, slowFor time.Duration) (*httptest.Server, time.Time) {
 	gen := &tsGen{}
 	var mu sync.Mutex
 	segs := map[int][]byte{}
 	start := time.Now()
-	var frozen atomic.Int64 // unix ms when the playlist stopped moving
-	hls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		now := time.Since(start)
-		if f := frozen.Load(); f == 0 && now > 10*time.Second {
-			frozen.Store(time.Now().UnixMilli())
-		}
-		last := int(min(now, 10*time.Second) / (2 * time.Second))
+		last := int(min(now, freezeAt) / (2 * time.Second))
 		if strings.HasSuffix(r.URL.Path, ".m3u8") {
 			b := fmt.Sprintf("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:%d\n", max(0, last-4))
 			for n := max(0, last-4); n <= last; n++ {
@@ -132,9 +178,28 @@ func TestBackupFastOnHLSFreeze(t *testing.T) {
 		b := segs[n]
 		mu.Unlock()
 		w.Header().Set("Content-Type", "video/mp2t")
+		if slowFor > 0 && now > slowAt {
+			for k := 0; k < 20 && r.Context().Err() == nil; k++ { // in 20 pieces over slowFor
+				w.Write(b[len(b)*k/20 : len(b)*(k+1)/20])
+				w.(http.Flusher).Flush()
+				time.Sleep(slowFor / 20)
+			}
+			return
+		}
 		w.Write(b)
 	}))
-	defer hls.Close()
+	t.Cleanup(srv.Close)
+	return srv, start
+}
+
+// an HLS source whose playlist stops moving: stalled 8 s after the next segment was due, asked again (nothing new comes:
+// it goes on after the last segment played), then the backup plays; a viewer stays connected
+func TestBackupHLSFreeze(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(st *Settings) { st.StallTimeout, st.ReconnTries, st.ReconnDelay = 15, 3, 3 })
+	hls, start := hlsServer(t, 10*time.Second, time.Hour, 0)
 	good := httptest.NewServer(tsSource(t))
 	defer good.Close()
 	h := getHub(990502, Content{Sources: []string{hls.URL + "/live.m3u8", good.URL + "/b.ts"}, Enabled: true, AlwaysOn: true})
@@ -158,27 +223,36 @@ func TestBackupFastOnHLSFreeze(t *testing.T) {
 			resp.Body.Close()
 		}
 	}()
-	for time.Since(start) < 45*time.Second {
-		time.Sleep(250 * time.Millisecond)
-		h.mu.Lock()
-		idx := h.srcIdx
-		h.mu.Unlock()
-		f := frozen.Load()
-		if idx == 1 && h.status() == "online" && f > 0 {
-			d := time.Since(time.UnixMilli(f))
-			if d > 12*time.Second {
-				t.Fatalf("backup playing %s after the playlist froze, want about 6-8 s", d.Round(time.Second))
-			}
-			before := got.Load()
-			time.Sleep(2 * time.Second)
-			if got.Load() <= before {
-				t.Fatal("the viewer gets nothing from the backup (cut at the switch?)")
-			}
-			t.Logf("backup playing %s after the playlist froze, the viewer kept its connection", d.Round(100*time.Millisecond))
-			return
+	froze := start.Add(10 * time.Second)
+	d := switchedAfter(t, h, 1, froze, 40*time.Second)
+	t.Logf("backup playing %s after the playlist froze", d.Round(100*time.Millisecond))
+	// the last segment comes at ~10 s, the next is due 2 s later, stalled 8 s after that, 3 s for the reconnect
+	if d < 11*time.Second || d > 17*time.Second {
+		t.Fatalf("backup %s after the playlist froze, want about 13 s", d.Round(time.Second))
+	}
+	before := got.Load()
+	time.Sleep(2 * time.Second)
+	if got.Load() <= before {
+		t.Fatal("the viewer gets nothing from the backup (cut at the switch?)")
+	}
+}
+
+// an HLS segment that comes slowly (12 s for a 2 s segment, bytes all along) does not give way to the backup
+func TestBackupHLSSlowSegmentKeeps(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(st *Settings) { st.StallTimeout, st.ReconnTries, st.ReconnDelay = 15, 3, 3 })
+	hls, _ := hlsServer(t, time.Hour, 6*time.Second, 12*time.Second)
+	good := httptest.NewServer(tsSource(t))
+	defer good.Close()
+	h := getHub(990507, Content{Sources: []string{hls.URL + "/live.m3u8", good.URL + "/b.ts"}, Enabled: true, AlwaysOn: true})
+	defer stopHub(990507, true)
+	for t0 := time.Now(); time.Since(t0) < 30*time.Second; time.Sleep(200 * time.Millisecond) {
+		if srcOf(h) != 0 {
+			t.Fatalf("went to the backup after %s on slow segments", time.Since(t0).Round(time.Second))
 		}
 	}
-	t.Fatalf("still on the frozen HLS source (source %d)", h.srcIdx+1)
 }
 
 // outage lines: while the source gives nothing, one line per period (failed requests, reconnections, last error, proxy),
@@ -353,4 +427,97 @@ func TestOutageGap(t *testing.T) {
 			t.Fatalf("outageGap(%s) = %s, want %s", c.d, g, c.want)
 		}
 	}
+}
+
+// a DASH channel without backup whose source stops answering (its requests hang for good) for 30 s: once its buffer runs
+// out it is asked again every few seconds, so it plays again seconds after the source is back (not a minute later)
+func TestDashAloneBackFast(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(st *Settings) { st.DashDelay, st.Prebuffer, st.StallTimeout = 12, 4, 15 })
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-56 * time.Second), adFrom: 1e9, adTo: 1e9, hits: map[string]int{}, stallFrom: 66, stallTo: 96, stallDead: true}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	h := getHub(990508, Content{Sources: []string{srv.URL + "/live.mpd"}, Enabled: true, AlwaysOn: true})
+	defer stopHub(990508, true)
+	for s.now() < 96 {
+		time.Sleep(250 * time.Millisecond)
+	}
+	at := h.dashPos.Load()
+	for s.now() < 130 {
+		time.Sleep(250 * time.Millisecond)
+		if p := h.dashPos.Load(); p > at+90000 && h.status() == "online" {
+			d := s.now() - 96
+			t.Logf("playing again %.1f s after the source answered again", d)
+			if d > 12 {
+				t.Fatalf("playing again %.1f s after the source came back, want within seconds", d)
+			}
+			return
+		}
+	}
+	t.Fatal("not playing 34 s after the source came back")
+}
+
+// a DASH channel without backup whose proxy hangs (no error to fail over on): a reconnect that does not even get the
+// manifest has the next one go by another proxy of its group: playing again within seconds of running dry
+func TestDashQuickDeadProxy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(st *Settings) { st.DashDelay, st.Prebuffer, st.StallTimeout = 12, 4, 15 })
+	setSwitch(t, false)
+	setFailover(t, true)
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-56 * time.Second), adFrom: 1e9, adTo: 1e9, hits: map[string]int{}}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	var hang atomic.Bool
+	var hits atomic.Int32
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hang.Load() {
+			<-r.Context().Done()
+			return
+		}
+		out, _ := http.NewRequestWithContext(r.Context(), r.Method, r.URL.String(), nil)
+		resp, err := http.DefaultTransport.RoundTrip(out)
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	}))
+	defer hung.Close()
+	alive := fwdProxy(t, 0, &hits)
+	h := getHub(990509, Content{ID: 990509, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true, AlwaysOn: true, Proxy: hung.URL, ProxyAlts: []string{alive}})
+	defer stopHub(990509, true)
+	for s.now() < 80 {
+		time.Sleep(250 * time.Millisecond)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("the other proxy asked %d times before the channel's own failed", hits.Load())
+	}
+	hang.Store(true)
+	var dry time.Time
+	var dryPos int64
+	last, lastAt := h.dashPos.Load(), time.Now()
+	for t0 := time.Now(); time.Since(t0) < 90*time.Second; time.Sleep(200 * time.Millisecond) {
+		p := h.dashPos.Load()
+		if p != last {
+			last, lastAt = p, time.Now()
+		}
+		if dry.IsZero() && time.Since(lastAt) > 2*time.Second {
+			dry, dryPos = lastAt, p
+		}
+		if !dry.IsZero() && p > dryPos+270000 && h.status() == "online" {
+			d := time.Since(dry) - 3*time.Second
+			t.Logf("proxy hung: ran dry %.1f s in, playing by the other proxy %.1f s after running dry (set aside %v)", dry.Sub(t0).Seconds(), d.Seconds(), pathOf(hung.URL).excluded())
+			if hits.Load() == 0 || d > 10*time.Second {
+				t.Fatalf("other proxy asked %d, hung one set aside %v, back after %v", hits.Load(), pathOf(hung.URL).excluded(), d)
+			}
+			return
+		}
+	}
+	t.Fatalf("not playing 90 s after the proxy hung (other proxy asked %d)", hits.Load())
 }

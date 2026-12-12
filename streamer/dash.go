@@ -507,6 +507,8 @@ type dashSession struct {
 	mu         sync.Mutex
 	cpu        atomic.Int64    // ns spent decrypting / parsing its segments (the channel's CPU, Hub.meter)
 	srcRefused *refusal        // the channel's (Hub.refused)
+	srcIn      *atomic.Int64   // the channel's (Hub.inAt): when media bytes last came
+	pin        string          // the path this session goes by (a proxy of the group), set before it starts (backup.go)
 	ctx        context.Context // the pull: downloads started ahead or by HLS viewers stop with it
 	url        string
 	c          Content
@@ -704,7 +706,7 @@ func (e *segEntry) dead() error {
 }
 
 func newDashSession(u string, c Content) *dashSession {
-	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), srcRefused: &refusal{}, upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), uslots: make(chan struct{}, 2), hedgeBytes: hedgeStart,
+	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), srcRefused: &refusal{}, srcIn: &atomic.Int64{}, upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), uslots: make(chan struct{}, 2), hedgeBytes: hedgeStart,
 		inits: map[string]*initEntry{}, cache: map[string]*segEntry{}, sidx: map[string][]dashSeg{}, rend: map[string]*rendEntry{}}
 }
 
