@@ -400,9 +400,10 @@ type Settings struct {
 	PrimaryCheck  int   `json:"primary_check_s"`
 	BackupStay    *bool `json:"backup_stay_watched"` // source 1 back: switch only once nobody watches (nil = on)
 	// ClearKey channels: a slow segment is asked a second time on another connection (off by default: twice the bandwidth)
-	HedgeClearKey *bool `json:"dash_hedge_clearkey"`
-	ProxySwitch   bool  `json:"dash_proxy_switch"`   // pathhealth.go: late segments / failing proxies may go by the other proxies of the group
-	ProxyFailover bool  `json:"dash_proxy_failover"` // pathhealth.go: only a proxy that fails (cannot reach the source) gives way to its group
+	HedgeClearKey *bool             `json:"dash_hedge_clearkey"`
+	ProxySwitch   bool              `json:"dash_proxy_switch"`   // pathhealth.go: late segments / failing proxies may go by the other proxies of the group
+	ProxyFailover bool              `json:"dash_proxy_failover"` // pathhealth.go: only a proxy that fails (cannot reach the source) gives way to its group
+	ProxyNames    map[string]string `json:"proxy_names"`         // outage.go: the proxies' names, by the first 16 hex of the sha256 of their address
 	// DASH buffer health manager: observe (default) | on | off
 	BufferHealth string `json:"dash_buffer_health"`
 	// memory manager (memmgr.go): RAM of the channels at most (0 = no limit, measured only)

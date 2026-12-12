@@ -3,6 +3,28 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.11
+
+### Changed
+- **Backup sources take over in seconds**: a channel with backup sources no longer tries a stalled or failing source 3
+  times (Settings > Retries per source, about 2 minutes with the 15 s stall timeout): it goes to the next source at
+  once, and it calls a source stalled as soon as 2 segments are late (6 s at least for HLS, 8 s for MPEG-TS and DASH)
+  instead of the stall timeout. A source that merely dropped after playing is still reconnected once first, and the
+  viewers keep their connection while the backup starts. Channels with a single source keep the settings as before.
+- **The picture comes back seconds after the source** (DASH): an output that ran dry close to live resumes once the
+  viewers' prebuffer + 8 s are published again, instead of holding its frozen picture (up to 30 s) until the whole
+  buffer (dash_buffer_s) is rebuilt. It goes on with that margin to live.
+
+### Added
+- **Editing a MAG / Enigma2 box edits its line, like XC VM / XUI**: besides the MAC address, the box's window shows the
+  line's fields (enabled, username, password, reseller, package, expiry, connections, bouquets, formats, IP / user agent /
+  provider locks, forced country, server, anti-block, trial, restreamer, contact, notes, admin notes) and saves both. A
+  reseller gets the fields of My Lines his permissions allow.
+- **Outage lines in the channel's logs**: while a source gives nothing, one line every 30 s (every 5 min after 5 min, hourly
+  after an hour) with how long, the failed attempts and failed segment requests meanwhile, the last error and the proxy it goes
+  by (its name in Proxies; the panel sends the engines the names only, by a hash of the address), and one line when it
+  answers again.
+
 ## 1.6.10
 
 ### Fixed

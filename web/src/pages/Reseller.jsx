@@ -15,9 +15,30 @@ import { TrialButton } from "./ResellerTrial";
 import { ExtendModal } from "../ExtendLine";
 import { CountrySelect, countryName } from "../countries";
 
-function usePackages() {
+// the line's fields a reseller may change (My Lines, and a MAG / Enigma2 box's line)
+export const resellerLineFields = (user, pk) => {
+  const lock = can(user, "line_restrictions");
+  return [
+    { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", hint: "A line disabled by an administrator can only be enabled again by an administrator", full: true },
+    ...(can(user, "change_usernames") ? [{ key: "username", label: "Username", placeholder: "Leave empty to generate" }] : []),
+    ...(can(user, "change_passwords") ? [{ key: "password", label: "Password", placeholder: "Leave empty to generate" }] : []),
+    ...(lock ? [ipField, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }, ...ispFields] : []),
+    ...(can(user, "edit_bouquets") ? [{ key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set) => (
+      <BouquetOrder options={pk.find((p) => p.id === v.package_id)?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="line-bouquets" />) }] : []),
+    ...(user.can_set_forced_country ? [{ key: "forced_country", label: "Forced country", hint: "Viewers from another country are refused. Off = any country.", type: "custom", render: (v, set) => {
+      const pc = pk.find((p) => p.id === v.package_id)?.forced_country;
+      return pc ? <div className="text-sm text-slate-300" data-testid="line-country-package">{countryName(pc)} ({pc}) · set by its package</div>
+        : <CountrySelect value={v.forced_country} onChange={(x) => set("forced_country", x)} testid="field-forced_country" />; } }] : []),
+    ...(can(user, "anti_block") ? [{ key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" }] : []),
+    { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
+    { key: "notes", label: "Notes", type: "textarea" },
+  ];
+};
+export const resellerLineBody = (user, fields) => (f) => ({ ...Object.fromEntries(fields.map((x) => [x.key, f[x.key]])), ...(can(user, "line_restrictions") ? { isp_asn: f.isp_asn ?? null } : {}) });
+
+export function usePackages(on = true) {
   const [p, setP] = useState([]);
-  useEffect(() => { api("/reseller/packages").then(setP).catch(() => {}); }, []);
+  useEffect(() => { if (on) api("/reseller/packages").then(setP).catch(() => {}); }, [on]);
   return p;
 }
 const pkgLabel = (p) => `${p.name} — ${p.is_trial ? `${p.trial_hours}h trial, free` : `${p.duration_days} days, ${fmt.credits(p.credit_cost)} credits`} · ${p.max_connections} conn.`;
@@ -156,30 +177,15 @@ export function ResellerLines() {
   const [ext, setExt] = useState(null);
   const [rk, setRk] = useState(0);
   const del = can(user, "delete_lines");
-  const lock = can(user, "line_restrictions");
   const branch = useBranchOwners(user);
-  const fields = [
-    { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", hint: "A line disabled by an administrator can only be enabled again by an administrator", full: true },
-    ...(can(user, "change_usernames") ? [{ key: "username", label: "Username", placeholder: "Leave empty to generate" }] : []),
-    ...(can(user, "change_passwords") ? [{ key: "password", label: "Password", placeholder: "Leave empty to generate" }] : []),
-    ...(lock ? [ipField, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }, ...ispFields] : []),
-    ...(can(user, "edit_bouquets") ? [{ key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set) => (
-      <BouquetOrder options={pk.find((p) => p.id === v.package_id)?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="line-bouquets" />) }] : []),
-    ...(user.can_set_forced_country ? [{ key: "forced_country", label: "Forced country", hint: "Viewers from another country are refused. Off = any country.", type: "custom", render: (v, set) => {
-      const pc = pk.find((p) => p.id === v.package_id)?.forced_country;
-      return pc ? <div className="text-sm text-slate-300" data-testid="line-country-package">{countryName(pc)} ({pc}) · set by its package</div>
-        : <CountrySelect value={v.forced_country} onChange={(x) => set("forced_country", x)} testid="field-forced_country" />; } }] : []),
-    ...(can(user, "anti_block") ? [{ key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" }] : []),
-    { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
-    { key: "notes", label: "Notes", type: "textarea" },
-  ];
+  const fields = resellerLineFields(user, pk);
   return (
     <>
       <ResourcePage testid="reseller-lines-page" title="My Lines" endpoint="/reseller/lines" canCreate={false} canDelete={del} reloadKey={rk} bulk={del ? ["enable", "disable", "delete"] : ["enable", "disable"]}
         header={() => <><TrialButton onCreated={(l) => { setCreated(l); setRk((x) => x + 1); }} /><Button variant="primary" icon={Plus} onClick={() => setNewOpen(true)} data-testid="reseller-new-line-btn">New line</Button></>}
         filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, ...(branch.length > 1 ? [{ key: "owner_id", label: "All owners", options: () => branch }] : [])]}
         fields={fields}
-        toBody={(f) => ({ ...Object.fromEntries(fields.map((x) => [x.key, f[x.key]])), ...(lock ? { isp_asn: f.isp_asn ?? null } : {}) })}
+        toBody={resellerLineBody(user, fields)}
         columns={lineCols(user.has_children ? "reseller" : false, () => null, can(user, "view_connections"))}
         rowActions={(r) => (
           <>

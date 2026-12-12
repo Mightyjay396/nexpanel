@@ -39,8 +39,14 @@ engine_settings() ->
         [I || #{<<"id">> := I, <<"role">> := R, <<"ssl_enabled">> := E} <- np_cluster:servers(), R =/= <<"proxy">>, E =/= true],
                                                          <<"link_pins">> => np_link:pins(), <<"waf_trusted">> => np_security:trusted(),
                                                          <<"waf_soft">> => np_security:admin_ips(), <<"renewal_card_ver">> => np_rcards:vers(),
+                                                         <<"proxy_names">> => proxy_names(),
                                                          %% engines before 1.6.3 (load balancers not updated yet): their Too many connections card
                                                          <<"conn_card">> => case np_db:setting(<<"status_cards">>) of #{<<"connections">> := C} -> C; _ -> #{} end}.
+
+%% the proxies' names for the outage lines of the channels' logs, by a hash of their address (no address or password sent)
+proxy_names() ->
+    {ok, J} = np_db:json("SELECT coalesce(jsonb_object_agg(left(encode(sha256(convert_to(url, 'UTF8')), 'hex'), 16), name), '{}') FROM source_proxies", []),
+    json:decode(J).
 
 %% API for the streaming engines: the local one (node 1) and the load balancers (own key + registered IP)
 handle(Path, Req) ->

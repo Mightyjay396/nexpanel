@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus, Send, Lock, Trash2, Check, RefreshCw, Pencil, Undo2 } from "lucide-react";
 import { api, fmt } from "../api";
-import { DataTable, useLookups } from "../Resource";
+import { DataTable, FormFields, useLookups } from "../Resource";
 import { FilterControl, Pager, useBranchOwners } from "../Filters";
 import { useAuth } from "../App";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Textarea, cx, useToast } from "../ui";
 import { useUrlAction, useUrlTab } from "../urlAction";
+import { adminLineBody, adminLineFields } from "./Business";
+import { resellerLineBody, resellerLineFields, usePackages } from "./Reseller";
 
 const useList = (path, query) => {
   const toast = useToast();
@@ -246,28 +248,60 @@ export function Devices({ admin }) {
           rowActions={(r) => <><IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(r)} data-testid={`device-edit-${r.id}`} /><IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(r)} data-testid={`device-delete-${r.id}`} /></>} />
         <Pager total={data.total || 0} page={page} per={per} setPage={setPage} setPer={setPer} testid="devices" />
       </Card>
-      {edit && <DeviceForm base={base} admin={admin} value={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); load(); }} />}
+      {edit && <DeviceForm base={base} admin={admin} lookups={lk} value={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); load(); }} />}
       <Confirm open={!!del} title="Remove this box?" message={`${del?.mac} — the line itself is kept.`} onCancel={() => setDel(null)} onConfirm={remove} />
     </div>
   );
 }
 
-function DeviceForm({ base, admin, value, onClose, onDone }) {
+// like XUI: editing a box edits its line too (package, expiry, bouquets, restrictions, notes...), with the fields of Lines
+function useBoxLine(admin, lineId) {
   const toast = useToast();
+  const [line, setLine] = useState(null);
+  useEffect(() => {
+    if (lineId) api(`${admin ? "/admin" : "/reseller"}/lines/${lineId}`).then(setLine).catch((e) => { setLine(false); toast(e.message, "err"); });
+  }, [admin, lineId, toast]);
+  return [line, setLine];
+}
+
+function BoxLineFields({ fields, line, setLine, lookups }) {
+  if (line === false) return null;
+  if (!line) return <p className="text-xs text-slate-500" data-testid="device-line-loading">Loading the line…</p>;
+  // PackagePick reads every change from the latest value: apply them one after another
+  const set = (k, x) => setLine((l) => ({ ...l, [k]: x }));
+  return (
+    <div className="space-y-3 border-t border-white/10 pt-4" data-testid="device-line-fields">
+      <div className="text-xs uppercase tracking-wider text-slate-400">Line <span className="font-mono normal-case text-blue-300" data-testid="device-line-username">{line.username}</span></div>
+      <FormFields fields={fields} value={line} set={set} lookups={lookups} />
+    </div>
+  );
+}
+
+function DeviceForm({ base, admin, lookups, value, onClose, onDone }) {
+  const toast = useToast();
+  const { user } = useAuth();
   const isNew = !value.id;
   const [v, setV] = useState({ mode: "package", ...value });
   const [pk, setPk] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [line, setLine] = useBoxLine(admin, isNew ? null : value.line_id);
+  const rpk = usePackages(!admin && !isNew);
+  const lineFields = admin ? adminLineFields : resellerLineFields(user, rpk);
   useEffect(() => { if (isNew) api(admin ? "/admin/packages" : "/reseller/packages").then((r) => setPk(r.rows || r.items || r)).catch(() => {}); }, [isNew, admin]);
   const set = (k, x) => setV({ ...v, [k]: x });
   const save = async () => {
     setBusy(true);
     const body = isNew ? { kind: v.kind, mac: v.mac, lock_device: !!v.lock_device, ...(v.mode === "line" ? { line_id: Number(v.line_id) } : { package_id: Number(v.package_id) }) } : { mac: v.mac, lock_device: !!v.lock_device, reset: !!v.reset };
-    try { await api(isNew ? base : `${base}/${v.id}`, { method: isNew ? "POST" : "PUT", body }); toast(isNew ? "Box added" : "Box saved"); onDone(); } catch (e) { toast(e.message, "err"); }
+    try {
+      await api(isNew ? base : `${base}/${v.id}`, { method: isNew ? "POST" : "PUT", body });
+      if (!isNew && line) await api(`${admin ? "/admin" : "/reseller"}/lines/${line.id}`, { method: "PUT", body: (admin ? adminLineBody : resellerLineBody(user, lineFields))(line) });
+      toast(isNew ? "Box added" : "Box saved");
+      onDone();
+    } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
   return (
-    <Modal open onClose={onClose} title={isNew ? `Add ${v.kind === "mag" ? "a MAG" : "an Enigma2"} box` : "Edit box"} testid="device-form-modal"
+    <Modal open onClose={onClose} wide={!isNew} title={isNew ? `Add ${v.kind === "mag" ? "a MAG" : "an Enigma2"} box` : `Edit ${v.kind === "enigma2" ? "Enigma2" : "MAG"} box`} testid="device-form-modal"
       footer={<><Button onClick={onClose} data-testid="device-form-cancel">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="device-form-save">Save</Button></>}>
       <div className="space-y-3">
         <Field label="MAC address" hint="e.g. 00:1A:79:12:34:56"><Input value={v.mac || ""} onChange={(e) => set("mac", e.target.value)} data-testid="device-form-mac" /></Field>
@@ -283,6 +317,7 @@ function DeviceForm({ base, admin, value, onClose, onDone }) {
         </>}
         {(v.kind === "mag") && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-blue-500" checked={!!v.lock_device} onChange={(e) => set("lock_device", e.target.checked)} data-testid="device-form-lock" />Lock to this box (serial number and device ID)</label>}
         {!isNew && v.bound && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-blue-500" checked={!!v.reset} onChange={(e) => set("reset", e.target.checked)} data-testid="device-form-reset" />Forget the box identity (to replace a broken box)</label>}
+        {!isNew && <BoxLineFields fields={lineFields} line={line} setLine={setLine} lookups={lookups} />}
       </div>
     </Modal>
   );

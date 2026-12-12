@@ -102,14 +102,16 @@ type Hub struct {
 	backupAt   time.Time // since when it plays a backup source (zero on source 1), for the Live streams badge
 	tries      int
 	lastErr    string
-	refused    refusal             // the source refuses the channel (401 / 403) since when, for the scripts that renew its address
-	lastHard   bool                // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
-	lastKind   string              // refused | gone | unreachable | no_key (see failKind), "" for other failures
-	failFrom   time.Time           // first failure since the channel last played
-	kids       map[[16]byte]string // ClearKey KIDs met in the content -> track ("video", "audio fra")
-	fails      atomic.Int64        // failed attempts, for viewers waiting on a fresh one
-	failAt     atomic.Int64        // unix ms of the last failed attempt
-	kick       chan struct{}       // a viewer arrived on a dead channel: try again now
+	refused    refusal                // the source refuses the channel (401 / 403) since when, for the scripts that renew its address
+	lastHard   bool                   // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
+	lastKind   string                 // refused | gone | unreachable | no_key (see failKind), "" for other failures
+	failFrom   time.Time              // first failure since the channel last played
+	via        atomic.Pointer[string] // proxy of the source being pulled ("" = direct; outage.go)
+	reconns    atomic.Int64           // attempts on the sources that ended in a failure (outage.go)
+	kids       map[[16]byte]string    // ClearKey KIDs met in the content -> track ("video", "audio fra")
+	fails      atomic.Int64           // failed attempts, for viewers waiting on a fresh one
+	failAt     atomic.Int64           // unix ms of the last failed attempt
+	kick       chan struct{}          // a viewer arrived on a dead channel: try again now
 	bps        float64
 	speed      float64 // speedMeter (meter), under mu
 	// CPU of the channel (XC VM shows its ffmpeg's): time spent reading the source (DASH: decrypt + remux) and making
@@ -595,6 +597,7 @@ func (h *Hub) drmLocked() map[string]any {
 func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	go h.meter(ctx)
+	go h.outageWatch(ctx)
 	wasOnline := false
 	for ctx.Err() == nil {
 		if h.peerFirst() {
@@ -639,6 +642,8 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		}
 		src := list[idx]
 		sc := c.srcCfg(src)
+		via := sc.Proxy
+		h.via.Store(&via)
 		h.rawIn.Store(c.Relay != "" && src == c.Relay)
 		h.seg.reset()
 		pctx, pcancel := context.WithCancel(ctx)
@@ -685,6 +690,7 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			msg = err.Error()
 		}
 		hard := err != nil && hardErr(err)
+		h.reconns.Add(1)
 		h.mu.Lock()
 		h.lastHard, h.lastKind = hard, failKind(err)
 		if h.failFrom.IsZero() {
@@ -709,6 +715,9 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		}
 		s := cfg()
 		rt := max(1, s.ReconnTries)
+		if len(list) > 1 {
+			rt = 1 // backup sources: a stalled or failed source gives way at once (a mere drop was reconnected above)
+		}
 		h.mu.Lock()
 		h.tries++
 		if hard {
@@ -722,7 +731,7 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			if hard && firstRound {
 				streamEvent(h.id, "warning", fmt.Sprintf("switching to %s (%s answered %s)", c.srcName(h.srcIdx), c.srcName(idx), msg))
 			} else if !hard && firstRound {
-				streamEvent(h.id, "warning", fmt.Sprintf("switching to %s after %d failed attempts (%s)", c.srcName(h.srcIdx), rt, msg))
+				streamEvent(h.id, "warning", fmt.Sprintf("switching to %s (%s: %s)", c.srcName(h.srcIdx), c.srcName(idx), msg))
 			}
 		case h.tries == 1 || hard && h.tries == rt:
 			streamEvent(h.id, "error", fmt.Sprintf("%s failed: %s", c.srcName(idx), msg))
@@ -744,7 +753,7 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			delay = min(2*time.Minute, max(delay, time.Second)<<min(h.tries/(rt*len(list)), 7))
 		}
 		switch {
-		case hard && h.tries < rt*len(list):
+		case h.tries < rt*len(list) && (hard || len(list) > 1):
 			delay = 0 // a backup source has not been tried yet
 		case h.tries <= 2 && time.Now().Unix()-h.lastData.Load() < 20 && s.fastReconnect():
 			// the channel was playing a moment ago (viewers are waiting on it): ask again within 0.5 s / 1 s
@@ -753,6 +762,22 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		h.mu.Unlock()
 		h.nap(ctx, delay)
 	}
+}
+
+// backups: the channel has another source to go to
+func (h *Hub) backups() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.cfg.srcList()) > 1
+}
+
+// stallWith: how long without anything new before a source counts as stalled: base (the stall timeout); with a backup
+// source to go to, as soon as it is clearly late: 2 segments (seg) + 2 s, floor at least, never more than base
+func (h *Hub) stallWith(base, seg, floor time.Duration) time.Duration {
+	if !h.backups() {
+		return base
+	}
+	return min(base, max(2*seg+2*time.Second, floor))
 }
 
 // retryAfter: go2rtc's pace for a source that keeps failing, by attempt after the first round: 1 s five times, 5 s
@@ -1084,7 +1109,7 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 
 // copyTS aligns to 188-byte packets, feeds ring + segmenter, cancels on stall
 func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader, onData func()) error {
-	stall := time.Duration(cfg().StallTimeout) * time.Second
+	stall := h.stallWith(time.Duration(cfg().StallTimeout)*time.Second, 3*time.Second, 8*time.Second) // a TS stream sends all the time
 	timer := time.AfterFunc(stall, cancel)
 	defer timer.Stop()
 	buf := make([]byte, 188*512)
@@ -1518,7 +1543,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 				data = alignTS(data)
 				if aud != nil {
 					// the sound stopped and no fresh address brought it back: down like the video would be
-					if aud.silentFor() > stall+time.Duration(target)*time.Second {
+					if aud.silentFor() > h.stallWith(stall+time.Duration(target)*time.Second, time.Duration(target)*time.Second, 6*time.Second) {
 						return errors.New("separate audio: no new segments (stalled)")
 					}
 					data = aud.merge(ctx, data)
@@ -1553,7 +1578,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		if strings.Contains(body, "#EXT-X-ENDLIST") {
 			return errors.New("playlist ended")
 		}
-		if time.Since(lastNew) > stall+time.Duration(target)*time.Second {
+		if time.Since(lastNew) > h.stallWith(stall+time.Duration(target)*time.Second, time.Duration(target)*time.Second, 6*time.Second) {
 			return errors.New("no new segments (stalled)")
 		}
 		sleepCtx(ctx, time.Duration(max(1, target/2))*time.Second)

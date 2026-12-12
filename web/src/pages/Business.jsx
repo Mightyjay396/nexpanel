@@ -100,6 +100,33 @@ export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers
   { key: "last_seen", label: "Last seen", render: (r) => <span className="font-mono text-slate-500">{fmt.dateTime(r.last_seen)}</span> },
 ];
 
+// the line's fields when editing it (Lines, and a MAG / Enigma2 box's line like XUI)
+export const adminLineFields = [
+  { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", full: true },
+  { key: "username", label: "Username", placeholder: "Leave empty to generate" },
+  { key: "password", label: "Password", placeholder: "Leave empty to generate" },
+  { key: "owner_id", label: "Reseller", type: "select", optionsFrom: (l) => (l.resellers || []).map((r) => ({ value: r.id, label: r.name })), placeholder: "Admin (no reseller)" },
+  { key: "package_id", label: "Package", type: "custom", full: false, hint: "Sets connections and expiry (new line: from today, changed package: added to the time left). You can still change them.",
+    render: (v, set, l) => <PackagePick value={v} set={set} packages={l?.packages || []} /> },
+  { key: "expires_at", label: "Expires at", type: "datetime", quick: true, clearLabel: "Never expires", placeholder: "Never expires", hint: "Pick the day in the calendar, or add months in one click. Empty = never expires" },
+  { key: "max_connections", label: "Max connections", type: "number" },
+  bqField,
+  { key: "allowed_formats", label: "Allowed live formats", type: "multiselect", options: FORMATS },
+  ipField,
+  { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" },
+  ...ispFields,
+  countryField,
+  { key: "force_server_id", label: "Server", type: "select", placeholder: "Automatic (least loaded)", optionsFrom: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })),
+    hint: "Live channels always play from this server when it carries them and is online" },
+  { key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" },
+  { key: "is_trial", label: "Trial", type: "toggle", toggleLabel: "Trial line" },
+  { key: "is_restreamer", label: "Restreamer", type: "toggle", toggleLabel: "Restreamer line", hint: "Follows the rules of Settings > Restreamers (several IPs, no anti-flood, no auto-disconnect...)" },
+  { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
+  { key: "notes", label: "Notes", type: "textarea", hint: "The line's reseller sees and edits these notes" },
+  { key: "admin_notes", label: "Admin notes", type: "textarea", hint: "Private: resellers never see them" },
+];
+export const adminLineBody = (f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip", "last_isp", "last_asn", "_isp_info", "_orig"].forEach((k) => delete b[k]); return b; };
+
 export function Lines() {
   const { info } = useAuth();
   const [lk] = useLookups();
@@ -112,33 +139,10 @@ export function Lines() {
     <ResourcePage testid="lines-page" title="Lines" sub="Subscriber accounts used in TiviMate, IPTV Smarters and other Xtream apps" endpoint="/admin/lines"
       lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]}
       defaults={{ enabled: true, is_trial: false, is_restreamer: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], forced_country: "" }}
-      toBody={(f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip", "last_isp", "last_asn", "_isp_info", "_orig"].forEach((k) => delete b[k]); return b; }}
+      toBody={adminLineBody}
       filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, { key: "owner_id", label: "All owners", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
         { key: "package_id", label: "All packages", options: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) }]}
-      fields={[
-        { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", full: true },
-        { key: "username", label: "Username", placeholder: "Leave empty to generate" },
-        { key: "password", label: "Password", placeholder: "Leave empty to generate" },
-        { key: "owner_id", label: "Reseller", type: "select", optionsFrom: (l) => (l.resellers || []).map((r) => ({ value: r.id, label: r.name })), placeholder: "Admin (no reseller)" },
-        { key: "package_id", label: "Package", type: "custom", full: false, hint: "Sets connections and expiry (new line: from today, changed package: added to the time left). You can still change them.",
-          render: (v, set, l) => <PackagePick value={v} set={set} packages={l?.packages || []} /> },
-        { key: "expires_at", label: "Expires at", type: "datetime", quick: true, clearLabel: "Never expires", placeholder: "Never expires", hint: "Pick the day in the calendar, or add months in one click. Empty = never expires" },
-        { key: "max_connections", label: "Max connections", type: "number" },
-        bqField,
-        { key: "allowed_formats", label: "Allowed live formats", type: "multiselect", options: FORMATS },
-        ipField,
-        { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" },
-        ...ispFields,
-        countryField,
-        { key: "force_server_id", label: "Server", type: "select", placeholder: "Automatic (least loaded)", optionsFrom: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })),
-          hint: "Live channels always play from this server when it carries them and is online" },
-        { key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" },
-        { key: "is_trial", label: "Trial", type: "toggle", toggleLabel: "Trial line" },
-        { key: "is_restreamer", label: "Restreamer", type: "toggle", toggleLabel: "Restreamer line", hint: "Follows the rules of Settings > Restreamers (several IPs, no anti-flood, no auto-disconnect...)" },
-        { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
-        { key: "notes", label: "Notes", type: "textarea", hint: "The line's reseller sees and edits these notes" },
-        { key: "admin_notes", label: "Admin notes", type: "textarea", hint: "Private: resellers never see them" },
-      ]}
+      fields={adminLineFields}
       columns={lineCols(true)}
       rowActions={(r, ctx) => (
         <>

@@ -579,7 +579,12 @@ type dashStats struct {
 	retried, hedged, skipped, held, filled, silenceMs, periods, evicted atomic.Int64
 	rebuffered, renewed                                                 atomic.Int64 // output ran dry and went on where it stopped / new tunnels opened
 	segOK, segFailed, bytesIn                                           atomic.Int64 // downloads of media segments (instrumentation)
+	reqFailed                                                           atomic.Int64 // failed requests of media segments (each try)
+	lastFail                                                            atomic.Pointer[reqFail]
 }
+
+// reqFail: the last failed request of a segment: by which proxy, why (outage.go)
+type reqFail struct{ via, err string }
 
 type initEntry struct {
 	tracks map[uint32]*mp4Track

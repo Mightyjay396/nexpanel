@@ -921,6 +921,10 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 			return b, nil
 		}
 		e.fail(err)
+		if !errors.Is(err, context.Canceled) { // let go (a duplicate won, the channel stops): not the source failing
+			d.st.reqFailed.Add(1)
+			d.st.lastFail.Store(&reqFail{primary, err.Error()})
+		}
 		lastErr, netFail = err, httpCode(err) == 0
 		if !d.again(err) {
 			return nil, err
@@ -1518,7 +1522,8 @@ func (p *dashPull) run(ctx context.Context) error {
 			if !ds.isLive() {
 				return errors.New("source ended")
 			}
-			if time.Since(ds.edgeMoved()) > stall+10*time.Second {
+			// with a backup source: as soon as 2 segments are late (8 s at least), the viewers keep their buffer meanwhile
+			if time.Since(ds.edgeMoved()) > p.h.stallWith(stall+10*time.Second, pieceDur(lead), 8*time.Second) {
 				if err := p.errs.get(); err != nil {
 					return err
 				}
@@ -1628,10 +1633,10 @@ func (p *dashPull) run(ctx context.Context) error {
 			p.o.anchor(pc.start+p.o.off, prebuf)
 		}
 		if p.dry {
-			// like a player after a rebuffer: on from here with a fresh prebuffer, the margin to live rebuilt first
+			// like a player after a rebuffer: on from here with a fresh prebuffer, once the prebuffer + resumeAhead are there
 			p.dry = false
 			ds.st.rebuffered.Add(1)
-			p.regain(ctx, pc, delay)
+			p.regain(ctx, pc, min(delay, prebuf+resumeAhead))
 			p.place(pc)
 			p.o.anchor(pc.start+p.o.off, prebuf)
 		}
@@ -1811,6 +1816,10 @@ func maxBehind(delay time.Duration) time.Duration { return delay + max(delay, 30
 
 // regainMax: the longest a dry output holds to rebuild its margin to live
 const regainMax = 30 * time.Second
+
+// resumeAhead: the margin to live a dry output waits for beyond the viewers' prebuffer before it plays again: the picture
+// comes back seconds after the source, not once the whole buffer (dash_buffer_s, up to regainMax) is published again
+const resumeAhead = 8 * time.Second
 
 // regain: the output ran dry with less margin to live than its target (a channel that came out of an outage at the
 // live edge, where every hiccup reaches the viewers): like a player rebuffering, the picture holds (frozen, with
@@ -2347,4 +2356,12 @@ func (p *dashPull) addAudio(batch []muxSample, k int, ap piece, tr *mp4Track, ss
 
 func (d *dashSession) fetchOnce(ctx context.Context, cl *http.Client, u, rng string) ([]byte, error) {
 	return d.fetch(ctx, cl, u, rng, nil)
+}
+
+// pieceDur: the length of the newest segment of a line (0: none yet)
+func pieceDur(l []piece) time.Duration {
+	if len(l) == 0 {
+		return 0
+	}
+	return time.Duration(l[len(l)-1].end-l[len(l)-1].start) * time.Second / 90000
 }
