@@ -47,7 +47,7 @@ const SECTIONS = {
       { key: "logo_dirs", label: "Logo folders on this server", type: "textarea", hint: "Like XC VM / XUI: a channel logo or a poster can be a file of these folders (one per line), given by its full path (/var/lib/nexpanel/logos/tf1.png), its name (tf1.png, sport/tf1.png) or as imported from XC VM / XUI (s:1:/images/tf1.png). Apps get it from this server at /images/<name>. PNG, JPEG, GIF or WebP, 8 MB at most; nothing else of the disk is served." },
       T("movie_year_append", "Add the year to movie and series names", "\"Dune\" becomes \"Dune (2021)\" in apps, playlists, MAG and Enigma2"),
       T("vod_sort_year", "Movies and series by year", "Newest year first (2026, 2025…), then by title. Comes before \"Newest movies first\""),
-      T("vod_sort_newest", "Newest movies first", "Last added first. Off: alphabetical order"),
+      T("vod_sort_newest", "Newest movies and series first", "Apps (player API): the movies added last first, and the series whose latest episode was added last first, like XC_VM. Off: alphabetical order (or bouquet order with Channel order in apps on bouquet order)"),
     ]],
   ]],
   performance: ["Performance", Gauge, [

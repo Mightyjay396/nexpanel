@@ -182,17 +182,23 @@ action(<<"get_vod_info">>, P, L, Req) ->
     np_util:ok(Req, np_logos:imgs(Req, with_subs(Req, P, <<"movie">>, Vid, jdec(np_db:val("SELECT subtitles::text FROM movies WHERE id = $1", [Vid])), B)));
 
 action(<<"get_series">>, P, L, Req) ->
+    %% newest first like XC_VM: the series whose latest episode was added last first (a series getting an episode goes up)
+    Order = by_year("s.", case {np_util:sb(<<"vod_sort_newest">>), by_bouquet()} of
+                              {true, _} -> "greatest(s.created_at, le.ep_at) DESC, s.id DESC";
+                              {_, true} -> bq_order("series_ids", "s");
+                              _ -> "s.name, s.id"
+                          end),
     cj(Req, ["series:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', ", vname(), ", 'title', name, 'year', coalesce(year::text, ''), 'stream_type', 'series', 'series_id', id, 'cover', np_img(poster), 'plot', plot, "
            "'cast', cast_names, 'director', director, 'genre', genre, 'releaseDate', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, "
            "'release_date', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, "
-           "'last_modified', extract(epoch FROM created_at)::bigint::text, "
+           "'last_modified', extract(epoch FROM greatest(created_at, ep_at))::bigint::text, "
            "'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
            "'backdrop_path', CASE WHEN backdrop = '' THEN '[]'::json ELSE json_build_array(np_img(backdrop)) END, 'youtube_trailer', trailer, "
            "'episode_run_time', coalesce(episode_run_time::text, ''), 'category_id', coalesce(cat::text, ''), "
            "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'tmdb', coalesce(tmdb_id::text, ''), 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
-           "SELECT s.*, k.cat, ", adult("s"), " AS adult, row_number() OVER (ORDER BY ", by_year("s.", case by_bouquet() of true -> bq_order("series_ids", "s"); false -> "s.name" end),
-           ", k.ord) AS rn FROM series s ", dup_cats("s", P), "WHERE s.enabled "
+           "SELECT s.*, k.cat, le.ep_at, ", adult("s"), " AS adult, row_number() OVER (ORDER BY ", Order, ", k.ord) AS rn FROM series s ", dup_cats("s", P),
+           "LEFT JOIN LATERAL (SELECT max(e.created_at) AS ep_at FROM episodes e WHERE e.series_id = s.id AND e.enabled) le ON true WHERE s.enabled "
            "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
@@ -207,7 +213,8 @@ action(<<"get_series_info">>, P, L, Req) ->
            "'info', json_build_object('name', ", vname("s."), ", 'title', s.name, 'year', coalesce(s.year::text, ''), 'cover', np_img(s.poster), 'plot', s.plot, 'cast', s.cast_names, 'director', s.director, 'genre', s.genre, "
            "'releaseDate', CASE WHEN s.release_date <> '' THEN s.release_date ELSE coalesce(s.year::text, '') END, "
            "'release_date', CASE WHEN s.release_date <> '' THEN s.release_date ELSE coalesce(s.year::text, '') END, "
-           "'last_modified', extract(epoch FROM s.created_at)::bigint::text, 'rating', coalesce(s.rating::text, '0'), "
+           "'last_modified', extract(epoch FROM greatest(s.created_at, (SELECT max(created_at) FROM episodes WHERE series_id = s.id AND enabled)))::bigint::text, "
+           "'rating', coalesce(s.rating::text, '0'), "
            "'rating_5based', coalesce(round(s.rating / 2, 1), 0), 'backdrop_path', CASE WHEN s.backdrop = '' THEN '[]'::json ELSE json_build_array(np_img(s.backdrop)) END, "
            "'youtube_trailer', s.trailer, 'episode_run_time', coalesce(s.episode_run_time::text, ''), 'category_id', coalesce(s.category_id::text, ''), "
            "'category_ids', to_json(array_remove(s.category_id || s.category_ids, NULL)), 'tmdb', coalesce(s.tmdb_id::text, ''), 'age', s.age_rating, 'country', s.country), "

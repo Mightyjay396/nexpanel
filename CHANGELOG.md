@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.10
+
+### Fixed
+- **Series follow "Newest first"** (Settings > Playlists & API > Movies and series, `vod_sort_newest`): the player API
+  `get_series` ignored it and listed series in bouquet or alphabetical order, so apps following the server's order
+  showed the oldest series first. Now, like XC_VM, the series whose latest episode was added last comes first (a
+  series getting a new episode goes up), then the newest series. The year sort still comes first when it is on.
+- Series' `last_modified` (`get_series`, `get_series_info`) is the time of their latest episode, like XC_VM, so the
+  apps' "Recently updated" lists follow new episodes.
+
 ## 1.6.9
 
 ### Changed
