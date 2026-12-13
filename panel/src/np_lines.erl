@@ -1,5 +1,5 @@
 -module(np_lines).
--export([renewal_seen/1, preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, left/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/2, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([box_scope/2, renewal_seen/1, preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, left/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/2, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 %% a device of the same address and app changing channel on a full line: how long its old channel has to close
@@ -1088,6 +1088,14 @@ kill(Cid) ->
 kill_line(Lid) ->
     [kill(C) || C <- np_live:line_cids(Lid)],
     ok.
+
+%% Manage Lines (?boxes=hide): the lines of MAG boxes are listed on the MAG page only, like XUI
+box_scope(<<"lines">>, Req) ->
+    case maps:get(<<"boxes">>, np_util:qs(Req), <<>>) of
+        <<"hide">> -> [{"NOT EXISTS (SELECT 1 FROM devices d WHERE d.line_id = t.id AND d.kind = 'mag')", none}];
+        _ -> []
+    end;
+box_scope(_, _) -> [].
 
 %% add live connection counts to a lines list response, and (Geo) the IP, country and ISP of each line's newest connection
 with_active(J, Geo) ->

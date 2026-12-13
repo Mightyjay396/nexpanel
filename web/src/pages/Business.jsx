@@ -16,6 +16,9 @@ export const dnsBase = (d) => { const x = d.trim().replace(/\/+$/, ""); return /
 export const m3uFor = (base, l) => `${base}/get.php?username=${encodeURIComponent(l.username)}&password=${encodeURIComponent(l.password)}&type=m3u_plus&output=ts`;
 export const m3uUrl = (base, l) => m3uFor(l.owner_dns ? dnsBase(l.owner_dns) : base, l);
 export const LINE_STATUS = [["active", "Active"], ["disabled", "Disabled"], ["expired", "Expired"], ["trial", "Trial"], ["ministra", "Ministra (MAG)"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label }));
+// Manage Lines: the MAG boxes' lines are on the MAG page only (like XUI)
+export const LIST_STATUS = LINE_STATUS.filter((s) => s.value !== "ministra");
+export const NO_BOXES = { boxes: "hide" };
 // Lock to internet provider: the provider kept from the first connection, with a reset. "Internet provider" shows the
 // provider detected from the line's connections (recorded on every connection, like XC VM), visible when editing.
 export const ispFields = [
@@ -60,7 +63,7 @@ function LineGeo({ r }) {
 
 // like XC VM: the line's notes right in the list (first line; the whole note on hover), no box to open
 const noteText = (r) => [r.notes?.trim(), r.admin_notes?.trim() && `Admin: ${r.admin_notes.trim()}`].filter(Boolean).join("\n");
-function LineNotes({ r }) {
+export function LineNotes({ r }) {
   const n = r.notes?.trim(), a = r.admin_notes?.trim();
   if (!n && !a) return null;
   return (
@@ -72,7 +75,7 @@ function LineNotes({ r }) {
 }
 
 // online now (green, at least one connection) or offline (red), like XC VM
-function OnlineDot({ r }) {
+export function OnlineDot({ r }) {
   const n = r.active_cons ?? 0;
   return (
     <span className={`inline-block w-2 h-2 rounded-full shrink-0 ${n > 0 ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" : "bg-rose-500/90"}`}
@@ -137,10 +140,10 @@ export function Lines() {
   return (
     <>
     <ResourcePage testid="lines-page" title="Lines" sub="Subscriber accounts used in TiviMate, IPTV Smarters and other Xtream apps" endpoint="/admin/lines"
-      lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]}
+      lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]} baseQuery={NO_BOXES}
       defaults={{ enabled: true, is_trial: false, is_restreamer: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], forced_country: "" }}
       toBody={adminLineBody}
-      filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, { key: "owner_id", label: "All owners", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
+      filters={[{ key: "status", label: "Any status", options: LIST_STATUS }, { key: "owner_id", label: "All owners", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
         { key: "package_id", label: "All packages", options: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) }]}
       fields={adminLineFields}
       columns={lineCols(true)}

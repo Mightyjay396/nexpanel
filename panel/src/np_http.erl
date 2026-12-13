@@ -17,7 +17,10 @@ init(Req0, St) ->
 -define(APPS, [<<"/player_api.php">>, <<"/panel_api.php">>, <<"/get.php">>, <<"/xmltv.php">>, <<"/enigma2.php">>, <<"/enigma2">>, <<"/xplugin.php">>,
                <<"/xplugin">>, <<"/portal.php">>, <<"/c/portal.php">>, <<"/server/load.php">>, <<"/stalker_portal/server/load.php">>,
                <<"/stalker_portal/c/portal.php">>]).
-app_off(Path) -> (lists:member(Path, ?APPS) orelse xc_path(Path) =/= none) andalso np_util:sb(<<"maintenance_apps">>) andalso np_auth:maint_on().
+app_off(Path) -> (lists:member(Path, ?APPS) orelse xc_path(Path) =/= none orelse portal_api(Path)) andalso np_util:sb(<<"maintenance_apps">>) andalso np_auth:maint_on().
+
+%% the MAG portal of an access code (/<code>/portal.php)
+portal_api(P) -> lists:any(fun(S) -> binary:longest_common_suffix([P, S]) =:= byte_size(S) end, [<<"/portal.php">>, <<"/server/load.php">>]).
 
 %% XC VM / XUI addresses with the account in the path
 xc_path(<<"/playlist/", _/binary>>) -> playlist;
@@ -51,6 +54,10 @@ route(<<"/xplugin.php">>, Req) -> np_enigma2:xplugin(Req);
 route(<<"/xplugin">>, Req) -> np_enigma2:xplugin(Req);
 route(<<"/portal.php">>, Req) -> np_mag:portal(Req);
 route(<<"/c/portal.php">>, Req) -> np_mag:portal(Req);
+%% the portal's page; without the trailing slash the box is sent to it (its files are loaded relative to it)
+route(P = <<"/c", _/binary>>, Req) when P =:= <<"/c">>; P =:= <<"/c/">> -> np_mag:site(<<"c">>, [], P, Req);
+route(P = <<"/stalker_portal/c", _/binary>>, Req) when P =:= <<"/stalker_portal/c">>; P =:= <<"/stalker_portal/c/">> ->
+    np_mag:site(<<"stalker_portal/c">>, [], P, Req);
 route(<<"/server/load.php">>, Req) -> np_mag:portal(Req);
 route(<<"/stalker_portal/server/load.php">>, Req) -> np_mag:portal(Req);
 route(<<"/stalker_portal/c/portal.php">>, Req) -> np_mag:portal(Req);
@@ -72,8 +79,20 @@ route(P, Req) ->
         R -> R
     end.
 
-%% the panel's page: not on the main server's viewer-only ports (Edit server > Panel ports)
+%% an access code of type "MAG portal" (like XC VM): the MAG portal at http://host:port/<code>/, on every port
 panel(P, Req) ->
+    case split(P) of
+        [Code | Rest] ->
+            case np_access:mag(Code, Req) of
+                {ok, true} -> np_mag:site(Code, Rest, P, Req);
+                {ok, false} -> not_found(Req);
+                no -> panel1(P, Req)
+            end;
+        [] -> panel1(P, Req)
+    end.
+
+%% the panel's page: not on the main server's viewer-only ports (Edit server > Panel ports)
+panel1(P, Req) ->
     case {np_cluster:panel_port_ok(Req), np_access:enforced()} of
         {false, _} -> not_found(Req);
         {true, false} -> index(Req, <<>>);

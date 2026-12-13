@@ -23,10 +23,12 @@ stream(Id, Level, Msg, Node) ->
     np_modules:event(<<"stream">>, #{<<"stream_id">> => Id, <<"level">> => Level, <<"message">> => Msg, <<"server">> => Node, <<"kind">> => K}),
     R.
 
-%% what the engine reported (Live streams > Restarts): the source dropped and it reconnects, a connection attempt failed, it moved to another source
+%% what the engine reported (Live streams > Restarts): the source dropped or stalled and it reconnects (every
+%% reconnect ends with ", reconnecting": dropped after a while, stalled on a channel with backups or a DASH channel
+%% without one; the uptime starts again), a connection attempt failed, it moved to another source
 event_kind(Msg) when is_binary(Msg) ->
-    case {binary:match(Msg, <<" dropped after ">>), binary:match(Msg, <<" failed: ">>), binary:match(Msg, <<"switching to ">>)} of
-        {{_, _}, _, _} -> <<"restart">>;
+    case {binary:longest_common_suffix([Msg, <<", reconnecting">>]) =:= 14, binary:match(Msg, <<" failed: ">>), binary:match(Msg, <<"switching to ">>)} of
+        {true, _, _} -> <<"restart">>;
         {_, {_, _}, _} -> <<"fail">>;
         {_, _, {_, _}} -> <<"switch">>;
         _ -> <<>>

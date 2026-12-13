@@ -139,7 +139,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 **Business**
 - Lines (connections, formats, IP / user-agent lock, expiry), packages, resellers and unlimited sub-resellers with credits,
   member groups with page-by-page admin permissions and reseller rights, access codes (secret panel URL).
-- MAG / Ministra portal and Enigma2, tickets with top-bar notifications, resale alerts, refunds.
+- MAG / Ministra portal (the box pages at /c/ or at a MAG access code, 5 themes) and Enigma2, tickets with top-bar notifications, resale alerts, refunds.
 - Announcement Cards (beta): a message turned into a picture, shown a few seconds over the live channel to the viewers
   you choose (lines, resellers' clients, everyone, by channel or category), MPEG-TS and HLS, no transcoding.
 - Renewal Cards (beta): each reseller's own card (logo, contacts, QR code, days left in 5 languages) over the channel

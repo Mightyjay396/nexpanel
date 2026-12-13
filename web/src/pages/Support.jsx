@@ -7,7 +7,7 @@ import { FilterControl, Pager, useBranchOwners } from "../Filters";
 import { useAuth } from "../App";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Textarea, cx, useToast } from "../ui";
 import { useUrlAction, useUrlTab } from "../urlAction";
-import { adminLineBody, adminLineFields } from "./Business";
+import { LineNotes, NoteBtn, OnlineDot, adminLineBody, adminLineFields } from "./Business";
 import { resellerLineBody, resellerLineFields, usePackages } from "./Reseller";
 
 const useList = (path, query) => {
@@ -225,7 +225,11 @@ export function Devices({ admin }) {
     setDel(null);
   };
   const cols = [
-    { key: "mac", label: "MAC address", render: (r) => <span className="font-mono text-slate-100" data-testid={`device-mac-${r.id}`}>{r.mac}</span> },
+    { key: "mac", label: "MAC address", render: (r) => (
+      <div className="min-w-0">
+        <span className="inline-flex items-center gap-1.5"><OnlineDot r={{ ...r, id: r.line_id }} /><span className="font-mono text-slate-100" data-testid={`device-mac-${r.id}`}>{r.mac}</span></span>
+        <LineNotes r={{ ...r, id: r.line_id }} />
+      </div>) },
     { key: "username", label: "Line", render: (r) => <span className="font-mono text-blue-300">{r.username}</span> },
     ...(admin ? [{ key: "owner_name", label: "Reseller", render: (r) => <span className="font-mono">{r.owner_name || "—"}</span> }] : []),
     ...(kind === "mag" ? [{ key: "stb_type", label: "Model", render: (r) => <span className="text-slate-400">{r.stb_type || "—"}</span> }] : []),
@@ -245,7 +249,7 @@ export function Devices({ admin }) {
           {filters.map((f) => <FilterControl key={f.key} f={f} fv={fv} set={(x) => { setFv({ ...fv, ...x }); setPage(1); }} />)}
         </div>
         <DataTable testid="devices-table" rows={rows} columns={cols} loading={loading}
-          rowActions={(r) => <><IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(r)} data-testid={`device-edit-${r.id}`} /><IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(r)} data-testid={`device-delete-${r.id}`} /></>} />
+          rowActions={(r) => <><NoteBtn line={{ ...r, id: r.line_id }} base={admin ? "/admin" : "/reseller"} admin={!!admin} onDone={load} /><IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(r)} data-testid={`device-edit-${r.id}`} /><IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(r)} data-testid={`device-delete-${r.id}`} /></>} />
         <Pager total={data.total || 0} page={page} per={per} setPage={setPage} setPer={setPer} testid="devices" />
       </Card>
       {edit && <DeviceForm base={base} admin={admin} lookups={lk} value={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); load(); }} />}

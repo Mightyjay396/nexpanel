@@ -8,7 +8,7 @@ import { BouquetOrder, Button, Card, CopyBtn, Field, IconBtn, Input, Modal, Page
 import { can } from "../perms";
 import { RefundBtn } from "./Support";
 import { Kpi } from "./Dashboard";
-import { LINE_STATUS, NoteBtn, ipField, ispFields, lineCols, m3uUrl } from "./Business";
+import { LIST_STATUS, NO_BOXES, NoteBtn, ipField, ispFields, lineCols, m3uUrl } from "./Business";
 import { LogTable, activityCols, connCols, creditCols } from "./Logs";
 import { useBranchOwners } from "../Filters";
 import { TrialButton } from "./ResellerTrial";
@@ -181,9 +181,9 @@ export function ResellerLines() {
   const fields = resellerLineFields(user, pk);
   return (
     <>
-      <ResourcePage testid="reseller-lines-page" title="My Lines" endpoint="/reseller/lines" canCreate={false} canDelete={del} reloadKey={rk} bulk={del ? ["enable", "disable", "delete"] : ["enable", "disable"]}
+      <ResourcePage testid="reseller-lines-page" title="My Lines" endpoint="/reseller/lines" baseQuery={NO_BOXES} canCreate={false} canDelete={del} reloadKey={rk} bulk={del ? ["enable", "disable", "delete"] : ["enable", "disable"]}
         header={() => <><TrialButton onCreated={(l) => { setCreated(l); setRk((x) => x + 1); }} /><Button variant="primary" icon={Plus} onClick={() => setNewOpen(true)} data-testid="reseller-new-line-btn">New line</Button></>}
-        filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, ...(branch.length > 1 ? [{ key: "owner_id", label: "All owners", options: () => branch }] : [])]}
+        filters={[{ key: "status", label: "Any status", options: LIST_STATUS }, ...(branch.length > 1 ? [{ key: "owner_id", label: "All owners", options: () => branch }] : [])]}
         fields={fields}
         toBody={resellerLineBody(user, fields)}
         columns={lineCols(user.has_children ? "reseller" : false, () => null, can(user, "view_connections"))}

@@ -3,6 +3,28 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.16
+
+### Added
+- **MAG portal pages like XC VM**: a MAG / Ministra box set to `http://your-domain:port/c/` (or `/stalker_portal/c/`)
+  now loads the portal itself (the Ministra 5.6 client maintained in XC_VM, AGPL-3.0, see `ministra/NOTICE.md`);
+  before, only the portal's answers were there and `/c/` showed 404. `/c` without the final slash sends the box to
+  `/c/`. Updates replace the pages and keep `profile.json` and `lang.json`.
+- Settings > MAG & Enigma2 > **Portal theme**: Default, Emerald, Cappuccino, Digital or Ocean blue, used by a box when
+  it starts.
+- Access Codes > type **MAG boxes (portal)**, like XC VM: the portal at `http://your-domain:port/CODE/`, on every port,
+  with the code's allowed IPs. A MAG code never opens the panel and does not lock it (only admin and reseller codes do).
+
+### Changed
+- Manage Lines and My Lines no longer list the lines of MAG boxes; they are on the MAG page, which now shows the
+  green / red online dot, the line's notes and the note button like Manage Lines (the admin note to administrators
+  only). Mass edit keeps the "Ministra (MAG)" filter.
+
+### Fixed
+- A channel that reconnects after its source sent nothing for a while ("nothing received for 13 s, reconnecting")
+  restarted its uptime without any restart in Live streams > Restarts: every reconnect is now a restart (the ones of
+  the last 7 days are counted again).
+
 ## 1.6.15
 
 ### Added

@@ -1,10 +1,11 @@
 -module(np_mag).
--export([portal/1]).
+-export([portal/1, site/4]).
 
 %% MAG / Ministra (Stalker) portal, like XUI: the box loads /c/ (STB pages) and talks to /c/portal.php.
 %% A MAG box is a line bound to a MAC address (devices table). Streams use the line's normal links.
 
 -define(DIR, "/opt/nexpanel/ministra/").
+-define(THEMES, [<<"default">>, <<"emerald">>, <<"cappuccino">>, <<"digital">>, <<"ocean_blue">>]).
 -define(PAGE, 14).
 -define(FLAGS, [<<"censored">>, <<"lock">>, <<"locked">>, <<"fav">>, <<"archive">>, <<"pvr">>, <<"hd">>, <<"open">>, <<"enable_tv_archive">>,
                 <<"allow_pvr">>, <<"allow_local_pvr">>, <<"allow_remote_pvr">>, <<"use_load_balancing">>]).
@@ -22,6 +23,39 @@ portal(Req0) ->
                 V -> js(Req, V)
             end
     end.
+
+%% access code "MAG portal" (like XC VM): the same pages and portal at http://host:port/<code>/
+site(Code, [], P, Req) ->
+    case binary:last(P) of
+        $/ -> asset(Req, [<<"index.html">>]);
+        _ -> moved(<<"/", Code/binary, "/">>, Req)
+    end;
+site(_, [<<"portal.php">>], _, Req) -> portal(Req);
+site(_, [<<"server">>, <<"load.php">>], _, Req) -> portal(Req);
+site(_, Segs, _, Req) -> asset(Req, Segs).
+
+asset(Req, Segs) ->
+    F = case filelib:safe_relative_path(filename:join(Segs), ?DIR) of
+            unsafe -> undefined;
+            R -> filename:join(?DIR, R)
+        end,
+    case F =/= undefined andalso filelib:is_regular(F) of
+        true ->
+            {A, B, _} = cow_mimetypes:all(iolist_to_binary(F)),
+            Cache = case Segs of [<<"index.html">>] -> <<"no-cache">>; _ -> <<"max-age=3600">> end,
+            cowboy_req:reply(200, #{<<"content-type">> => <<A/binary, "/", B/binary>>, <<"cache-control">> => Cache},
+                             {sendfile, 0, filelib:file_size(F), F}, Req);
+        false -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
+    end.
+
+moved(To, Req) ->
+    Loc = case cowboy_req:qs(Req) of <<>> -> To; Q -> <<To/binary, "?", Q/binary>> end,
+    cowboy_req:reply(301, #{<<"location">> => Loc}, <<>>, Req).
+
+%% Settings > MAG & Enigma2 > Portal theme
+theme() ->
+    T = np_util:ss(<<"ministra_theme">>),
+    case lists:member(T, ?THEMES) of true -> T; false -> <<"default">> end.
 
 js(Req, V) -> out(Req, #{<<"js">> => V}).
 out(Req, M) ->
@@ -177,7 +211,7 @@ public(<<"stb">>, <<"get_modules">>, _P, _D, _Ip, Req) ->
                                     <<"internet">>, <<"logout">>, <<"account_menu">>],
               <<"switchable_modules">> => [<<"sclub">>, <<"vlub">>],
               <<"disabled_modules">> => [<<"records">>, <<"downloads">>, <<"settings.update">>, <<"settings.common">>, <<"pvr_local">>, <<"media_browser">>],
-              <<"restricted_modules">> => [], <<"template">> => <<"default">>, <<"launcher_url">> => <<>>, <<"launcher_profile_url">> => <<>>});
+              <<"restricted_modules">> => [], <<"template">> => theme(), <<"launcher_url">> => <<>>, <<"launcher_profile_url">> => <<>>});
 public(_, _, _, D, _, Req) when D =:= undefined; map_get(<<"enabled">>, D) =:= false ->
     cowboy_req:reply(200, #{<<"content-type">> => <<"text/javascript">>}, <<"Authorization failed.">>, Req);
 public(T, A, P, D, _Ip, Req) -> authed(T, A, P, D, Req).

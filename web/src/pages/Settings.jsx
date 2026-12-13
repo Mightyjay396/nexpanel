@@ -233,6 +233,8 @@ const SECTIONS = {
   devices: ["MAG & Enigma2", Tv2, [
     ["MAG / Ministra portal", [
       T("disable_ministra", "Disable the MAG portal", "MAG boxes can no longer log in"),
+      S("ministra_theme", "Portal theme", [["default", "Default"], ["emerald", "Emerald"], ["cappuccino", "Cappuccino"], ["digital", "Digital"], ["ocean_blue", "Ocean blue"]],
+        "Look of the portal on the boxes, applied when a box starts. Portal address: http://your-domain:port/c/ or an access code of type MAG portal."),
       { key: "mag_message", label: "Message on MAG boxes", type: "textarea", hint: "Shown in My account > Information on the box. Leave empty to hide." },
       T("show_all_category_mag", "Show the \"All\" category", "First category of channels, movies and series on the box"),
       S("mag_container", "Live channels format", [["ts", "MPEG-TS (.ts)"], ["m3u8", "HLS (.m3u8)"]]),

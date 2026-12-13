@@ -25,6 +25,7 @@
     <<"logo_cpu_stop_pct">> => {10, 100}}).
 
 -define(CHOICES, #{<<"split_by">> => [<<"conn">>, <<"maxclients">>, <<"guar_band">>, <<"band">>], <<"mag_container">> => [<<"ts">>, <<"m3u8">>],
+                   <<"ministra_theme">> => [<<"default">>, <<"emerald">>, <<"cappuccino">>, <<"digital">>, <<"ocean_blue">>],
                    <<"api_container">> => [<<"ts">>, <<"m3u8">>], <<"channel_order">> => [<<"manual">>, <<"bouquet">>],
                    <<"tv_channel_default_aspect">> => [<<"fit">>, <<"big">>, <<"opt">>, <<"exp">>, <<"cmb">>],
                    <<"lb_offline_admission">> => [<<"local">>, <<"allow">>, <<"deny">>], <<"restart_window">> => [<<"1h">>, <<"24h">>, <<"7d">>],

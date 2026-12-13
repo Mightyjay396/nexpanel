@@ -52,6 +52,8 @@ echo "$EB" > "$S/bin/nexstream.build"
 echo "==> web"
 (cd web && yarn install --frozen-lockfile && yarn build)
 cp -a web/dist "$S/web"
+# the MAG portal pages (Ministra client, see ministra/NOTICE.md)
+cp -a ministra "$S/ministra"
 
 install -m 755 "$VALKEY_BIN" "$S/bin/valkey-server"
 cp db/schema.sql "$S/db/"

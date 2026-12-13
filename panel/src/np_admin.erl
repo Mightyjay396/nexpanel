@@ -1019,7 +1019,7 @@ lookup_pages(<<"domains">>) -> [<<"lines">>, <<"resellers">>];
 lookup_pages(_) -> [].
 
 crud(<<"GET">>, Res, [], Req, U) ->
-    case np_crud:list(read_spec(Res, U), Req, live_scope(Res, Req)) of
+    case np_crud:list(read_spec(Res, U), Req, live_scope(Res, Req) ++ np_lines:box_scope(Res, Req)) of
         {ok, J} when Res =:= <<"lines">> -> np_util:ok(Req, np_lines:with_active(J, true));
         {ok, J} -> np_util:ok(Req, J);
         E -> np_api:db_error(Req, E)

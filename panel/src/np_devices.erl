@@ -6,7 +6,7 @@
 
 -define(COLS, "d.id, d.kind, d.mac, d.lock_device, d.line_id, d.ip, d.last_seen, d.created_at, d.info->>'stb_type' AS stb_type, "
               "d.info->>'image_version' AS image_version, d.info->>'version' AS version, d.sn <> '' AS bound, "
-              "l.username, l.expires_at, l.enabled, l.is_trial, l.max_connections, l.package_id, l.owner_id, u.username AS owner_name").
+              "l.username, l.expires_at, l.enabled, l.is_trial, l.max_connections, l.package_id, l.owner_id, u.username AS owner_name, l.notes").
 
 rid(admin) -> null;
 rid(U) -> maps:get(<<"id">>, U).
@@ -28,9 +28,18 @@ list(Who, Qs) ->
     {W, P} = np_crud:where_sql(A4),
     N = length(P),
     From = " FROM devices d JOIN lines l ON l.id = d.line_id LEFT JOIN users u ON u.id = l.owner_id WHERE ",
-    {ok, J} = np_db:json(iolist_to_binary(["SELECT json_build_object('total', (SELECT count(*)", From, W, "), 'rows', coalesce((SELECT json_agg(x) FROM (SELECT ", ?COLS, From, W,
+    %% the admin note stays private to the administrators
+    Cols = case Who of admin -> [?COLS, ", l.admin_notes"]; _ -> ?COLS end,
+    {ok, J} = np_db:json(iolist_to_binary(["SELECT json_build_object('total', (SELECT count(*)", From, W, "), 'rows', coalesce((SELECT json_agg(x) FROM (SELECT ", Cols, From, W,
                                            " ORDER BY d.id DESC LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") x), '[]'))"]), P ++ [Per, Off]),
-    J.
+    online(J).
+
+%% online now (connections of the box's line), for the green / red dot like Manage Lines
+online(J) ->
+    M = json:decode(J),
+    Rows = maps:get(<<"rows">>, M, []),
+    Counts = np_live:counts([maps:get(<<"line_id">>, R) || R <- Rows]),
+    np_util:enc(M#{<<"rows">> => [R#{<<"active_cons">> => C} || {R, C} <- lists:zip(Rows, Counts)]}).
 
 %% 00:1A:79:AA:BB:CC (separators ':' '-' or none)
 mac(V) when is_binary(V) ->

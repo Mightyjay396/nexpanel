@@ -30,8 +30,9 @@ start(_Type, _Args) ->
         {"/internal/ws", np_ws, []},
         {"/c/portal.php", np_http, []},
         {"/stalker_portal/c/portal.php", np_http, []},
-        {"/c", cowboy_static, {file, "/opt/nexpanel/ministra/index.html", [{mimetypes, cow_mimetypes, all}]}},
-        {"/c/", cowboy_static, {file, "/opt/nexpanel/ministra/index.html", [{mimetypes, cow_mimetypes, all}]}},
+        %% "/c" and "/c/" (np_mag:site/4: the page, or the redirect adding the slash)
+        {"/c", np_http, []},
+        {"/stalker_portal/c", np_http, []},
         {"/c/[...]", cowboy_static, {dir, "/opt/nexpanel/ministra", [{mimetypes, cow_mimetypes, all}]}},
         {"/stalker_portal/c/[...]", cowboy_static, {dir, "/opt/nexpanel/ministra", [{mimetypes, cow_mimetypes, all}]}},
         {"/[...]", np_http, []}

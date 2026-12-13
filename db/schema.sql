@@ -494,13 +494,16 @@ CREATE OR REPLACE FUNCTION np_tree(p bigint) RETURNS TABLE(id bigint) LANGUAGE s
 CREATE TABLE IF NOT EXISTS access_codes (
   id bigserial PRIMARY KEY,
   code text NOT NULL UNIQUE CHECK (code ~ '^[A-Za-z0-9]{4,32}$'),
-  kind text NOT NULL CHECK (kind IN ('admin','reseller')),
+  kind text NOT NULL CHECK (kind IN ('admin','reseller','mag')),
   group_ids bigint[] NOT NULL DEFAULT '{}',
   whitelist text NOT NULL DEFAULT '',
   enabled boolean NOT NULL DEFAULT true,
   notes text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- a "mag" code: the MAG / Ministra portal at http://host:port/<code>/ (like XC VM)
+ALTER TABLE access_codes DROP CONSTRAINT IF EXISTS access_codes_kind_check;
+ALTER TABLE access_codes ADD CONSTRAINT access_codes_kind_check CHECK (kind IN ('admin','reseller','mag'));
 
 -- secrets never stay in the activity log (rows written before the redaction)
 UPDATE activity_log SET details = details - 'drm_keys' - 'password' WHERE details ?| array['drm_keys','password'];
@@ -905,7 +908,8 @@ INSERT INTO settings(key, value) VALUES
   ('show_all_category_mag', 'true'), ('mag_container', '"ts"'), ('always_enabled_subtitles', 'false'),
   ('enable_connection_problem_indication', 'true'), ('show_tv_channel_logo', 'true'), ('show_channel_logo_in_preview', 'true'),
   ('playback_limit', '0'), ('tv_channel_default_aspect', '"fit"'), ('allowed_stb_types', '""'),
-  ('allowed_stb_types_for_local_recording', '""'), ('test_download_url', '""'), ('mag_disable_ssl', 'false'), ('backup_hour', '4'), ('backup_per_day', '1'), ('backup_keep_days', '7')
+  ('allowed_stb_types_for_local_recording', '""'), ('test_download_url', '""'), ('mag_disable_ssl', 'false'), ('backup_hour', '4'), ('backup_per_day', '1'), ('backup_keep_days', '7'),
+  ('ministra_theme', '"default"')
 ON CONFLICT (key) DO NOTHING;
 
 -- 1.2.100: SSL per server (off by default; servers that already have a domain keep it on) and XC VM load balancing
@@ -1526,3 +1530,5 @@ INSERT INTO settings(key, value) VALUES ('category_duplicates', 'false') ON CONF
 DELETE FROM settings WHERE key = 'vod_extra_categories';
 -- 1.6.15: Settings > Integrations > Trusted proxies (reverse proxies in front of the servers, like Nginx set_real_ip_from / real_ip_header)
 INSERT INTO settings(key, value) VALUES ('trusted_proxies', '""'), ('real_ip_header', '"auto"') ON CONFLICT (key) DO NOTHING;
+-- 1.6.16: every reconnect of a channel is a restart (Live streams > Restarts), not only "dropped after": the ones of the window
+UPDATE stream_log SET kind = 'restart' WHERE kind = '' AND created_at > now() - interval '7 days' AND message LIKE '%, reconnecting';

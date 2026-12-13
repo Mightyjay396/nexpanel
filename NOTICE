@@ -95,6 +95,17 @@ License at http://www.apache.org/licenses/LICENSE-2.0. Distributed on an
 "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
 
 ------------------------------------------------------------------------------
+MAG portal pages (ministra/)
+------------------------------------------------------------------------------
+
+The pages a MAG / Ministra box loads at /c/ (directory ministra/) are the
+Ministra (Stalker Middleware) 5.6.10 client as maintained in XC_VM by Vateron
+Media (https://github.com/Vateron-Media/XC_VM, src/Ministra, commit
+2c28258dcbd9e0c67293713d63de324d7e3552db), licensed under the GNU Affero General
+Public License v3.0. JsHttpRequest.js is by Dmitry Koterov (LGPL). The changes
+made for NexPanel are listed in ministra/NOTICE.md.
+
+------------------------------------------------------------------------------
 Proprietary closed core — NOT under the AGPL-3.0
 ------------------------------------------------------------------------------
 

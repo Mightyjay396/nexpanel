@@ -521,6 +521,15 @@ if [ -f "$R/bin/nexstream-gpu" ]; then install -o nexpanel -g nexpanel -m 755 "$
 for g in render video; do getent group $g >/dev/null 2>&1 && { usermod -aG $g nexpanel 2>/dev/null || warn "could not add nexpanel to the $g group (GPU transcoding only)"; }; done
 rm -rf $ROOT/web.new && cp -a "$R/web" $ROOT/web.new && chown -R nexpanel:nexpanel $ROOT/web.new
 rm -rf $ROOT/web.old && mv $ROOT/web $ROOT/web.old && mv $ROOT/web.new $ROOT/web && rm -rf $ROOT/web.old
+# MAG portal pages: replaced on each update; the box profile and texts (profile.json, lang.json) are kept
+if [ -d "$R/ministra" ]; then
+  rm -rf $ROOT/ministra.new && cp -a "$R/ministra" $ROOT/ministra.new
+  for f in profile lang; do
+    if [ -f $ROOT/ministra/$f.json ]; then cp -p $ROOT/ministra/$f.json $ROOT/ministra.new/$f.json; fi
+  done
+  chown -R nexpanel:nexpanel $ROOT/ministra.new
+  rm -rf $ROOT/ministra.old && mv $ROOT/ministra $ROOT/ministra.old && mv $ROOT/ministra.new $ROOT/ministra && rm -rf $ROOT/ministra.old
+fi
 for f in profile lang; do
   [ -f $ROOT/ministra/$f.json ] || install -o nexpanel -g nexpanel -m 644 "$R/deploy/ministra_$f.json" $ROOT/ministra/$f.json
 done

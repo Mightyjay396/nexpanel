@@ -106,7 +106,7 @@ handle(<<"GET">>, [<<"connections">>], Req, U) ->
         false -> no(Req)
     end;
 handle(<<"GET">>, [<<"lines">>], Req, U) ->
-    case np_crud:list(lspec(), Req, scope(U)) of
+    case np_crud:list(lspec(), Req, scope(U) ++ np_lines:box_scope(<<"lines">>, Req)) of
         {ok, J} -> np_util:ok(Req, np_lines:with_active(J, can(U, <<"view_connections">>)));
         E -> np_api:db_error(Req, E)
     end;

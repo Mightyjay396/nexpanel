@@ -113,13 +113,15 @@ export function Admins() {
 
 
 
+const KIND = { admin: "Administrators", reseller: "Resellers", mag: "MAG boxes (portal)" };
+
 export function AccessCodes() {
   const [lk] = useLookups();
   const [rk, setRk] = useState(0);
   const { info } = useAuth();
   const [rows, setRows] = useState([]);
   const url = (c) => `${info.public_url}/${c}/`;
-  const kinds = new Set(rows.filter((r) => r.enabled).map((r) => r.kind));
+  const kinds = new Set(rows.filter((r) => r.enabled && r.kind !== "mag").map((r) => r.kind));
   return (
     <div className="space-y-4">
       {kinds.size > 0 && kinds.size < 2 && (
@@ -128,21 +130,21 @@ export function AccessCodes() {
           {kinds.has("admin") ? "Resellers cannot sign in: add a reseller access code." : "Administrators cannot sign in anymore: add an admin access code."}
         </div>
       )}
-      <ResourcePage testid="access-codes-page" title="Access Codes" sub="Secret panel addresses like XUI. Once a code exists, the panel only opens at its address; the plain address shows 404." endpoint="/admin/access_codes" reloadKey={rk}
+      <ResourcePage testid="access-codes-page" title="Access Codes" sub="Secret panel addresses like XUI. Once an admin or reseller code exists, the panel only opens at its address; the plain address shows 404. A MAG portal code gives the MAG boxes their portal at its address (/c/ keeps working)." endpoint="/admin/access_codes" reloadKey={rk}
         lookups={lk} createLabel="Add access code" bulk={[]} defaults={{ code: genCode(), kind: "admin", group_ids: [], whitelist: "", enabled: true }}
         onLoad={setRows}
         fields={[
           { key: "code", label: "Code", type: "custom", render: (v, set) => <CodeInput v={v} set={set} /> },
-          { key: "kind", label: "Who signs in here", type: "select", stringValue: true, noEmpty: true, options: [{ value: "admin", label: "Administrators" }, { value: "reseller", label: "Resellers" }] },
-          { key: "group_ids", label: "Only these groups", type: "multiselect", optionsFrom: (l, v) => groupOpts(v.kind === "admin")(l), hint: "None selected = every group of this type" },
+          { key: "kind", label: "Who signs in here", type: "select", stringValue: true, noEmpty: true, options: Object.entries(KIND).map(([value, label]) => ({ value, label })) },
+          { key: "group_ids", label: "Only these groups", type: "multiselect", optionsFrom: (l, v) => groupOpts(v.kind === "admin")(l), hint: "None selected = every group of this type", show: (v) => v.kind !== "mag" },
           { key: "whitelist", label: "Allowed IPs", type: "textarea", placeholder: "Empty = any IP. One IP or range per line, e.g. 203.0.113.7 or 10.0.0.0/8" },
           { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Code works" },
           { key: "notes", label: "Notes", type: "textarea" },
         ]}
         columns={[
           { key: "code", label: "Address", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-blue-300" data-testid={`access-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-access-${r.id}`} /></span> },
-          { key: "kind", label: "For", render: (r) => <span className="capitalize">{r.kind === "admin" ? "Administrators" : "Resellers"}</span> },
-          { key: "groups", label: "Groups", render: (r) => <span className="text-slate-400">{(r.group_ids || []).length ? (r.group_ids || []).map((g) => (lk.groups || []).find((x) => x.id === g)?.name || g).join(", ") : "All"}</span> },
+          { key: "kind", label: "For", render: (r) => <span data-testid={`access-kind-${r.id}`}>{KIND[r.kind] || r.kind}</span> },
+          { key: "groups", label: "Groups", render: (r) => <span className="text-slate-400">{r.kind === "mag" ? "—" : (r.group_ids || []).length ? (r.group_ids || []).map((g) => (lk.groups || []).find((x) => x.id === g)?.name || g).join(", ") : "All"}</span> },
           { key: "whitelist", label: "IPs", render: (r) => <span className="font-mono text-slate-400">{r.whitelist ? r.whitelist.split(/[\s,;]+/).filter(Boolean).length : "Any"}</span> },
           { key: "enabled", label: "State", render: (r) => <CodeSwitch r={r} done={() => setRk((x) => x + 1)} /> },
         ]}
