@@ -3,6 +3,20 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.13
+
+### Changed
+- A source's discontinuities reach our HLS output (RFC 8216): an HLS source's EXT-X-DISCONTINUITY, and a clock that
+  jumps in the middle of a stream (an encoder that restarted: more than 2 s back or 10 s ahead, ffmpeg's threshold)
+  end the segment there and mark the next one, so the players start the new timeline cleanly instead of freezing. The
+  33-bit clock wrap, B-frames and a lost segment are no discontinuity.
+- MPEG-TS sources whose packets are 192 bytes (M2TS: a 4-byte timestamp before each) or 204 bytes (16 Reed-Solomon
+  bytes after each) play, sent on as 188-byte packets like ffmpeg reads them (before: offline, or a broken picture).
+
+### Fixed
+- HLS output: EXT-X-DISCONTINUITY-SEQUENCE counts the discontinuities before the first listed segment (RFC 8216
+  4.3.3.3); it only moved once the segment was dropped from memory, a while after it left the playlist.
+
 ## 1.6.12
 
 ### Changed

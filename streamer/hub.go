@@ -942,7 +942,7 @@ func sourceAlive(ctx context.Context, src string, c *Content) bool {
 		return false
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	if len(b) > 0 && b[0] == 0x47 {
+	if _, i := tsStep(b); i >= 0 {
 		return true
 	}
 	t := string(b)
@@ -1122,7 +1122,9 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 		// works, then the script again for a fresh address (its token expires); not the redirected address for ever
 		return h.pullDASH(ctx, src, resp.Request.URL.String(), c, onData)
 	}
-	if codec := audioCodec(resp.Header.Get("Content-Type"), br); codec != "" {
+	if peek, _ := br.Peek(8 * 204); tsFound(peek) {
+		// MPEG-TS whatever its packet size (a 192-byte M2TS packet starts with its timestamp, not its sync byte)
+	} else if codec := audioCodec(resp.Header.Get("Content-Type"), br); codec != "" {
 		h.kind.Store("audio")
 		return h.pullAudio(rctx, cancel, br, codec, onData)
 	}
@@ -1131,31 +1133,50 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 	return h.copyTS(rctx, cancel, br, onData)
 }
 
-// copyTS aligns to 188-byte packets, feeds ring + segmenter, cancels on stall
+// copyTS aligns to the packets (188 bytes; 192: M2TS, 204: with Reed-Solomon bytes, sent on as 188 like ffmpeg reads
+// them), feeds ring + segmenter, cancels on stall
 func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader, onData func()) error {
 	stall := time.Duration(cfg().StallTimeout) * time.Second
 	timer := time.AfterFunc(stall, cancel)
 	defer timer.Stop()
 	buf := make([]byte, 188*512)
-	var pend []byte
+	var pend, conv []byte
 	first := true
+	step := 0 // the packet size, once found
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
 			timer.Reset(stall)
 			h.inAt.Store(time.Now().UnixMilli()) // the parent's keepalive too: it handles its own source
 			pend = append(pend, buf[:n]...)
-			for len(pend) >= 188 && pend[0] != 0x47 {
-				i := indexSync(pend)
+			if step == 0 {
+				if st, i := tsStep(pend); i >= 0 {
+					step, pend = st, pend[i:]
+				} else if len(pend) > 1<<20 {
+					pend = append(pend[:0], pend[len(pend)-4096:]...) // no packets in 1 MB: the last bytes kept for the next read
+				}
+			}
+			for step > 0 && len(pend) >= step && pend[0] != 0x47 {
+				i := indexSyncStep(pend, step)
 				if i < 0 {
 					pend = pend[:0]
 					break
 				}
 				pend = pend[i:]
 			}
-			full := len(pend) / 188 * 188
+			if step == 0 {
+				continue
+			}
+			full := len(pend) / step * step
 			if full > 0 {
 				p := pend[:full]
+				if step != 188 {
+					conv = conv[:0]
+					for i := 0; i+188 <= full; i += step {
+						conv = append(conv, p[i:i+188]...)
+					}
+					p = conv
+				}
 				if h.rawIn.Load() {
 					p = dropNull(p) // the parent's keepalive: it already reset the stall timer
 				}
@@ -1208,13 +1229,35 @@ func (h *Hub) feedOut(p []byte) {
 	h.write(p)
 }
 
-func indexSync(b []byte) int {
-	for i := 0; i+376 < len(b); i++ {
-		if b[i] == 0x47 && b[i+188] == 0x47 && b[i+376] == 0x47 {
+func indexSync(b []byte) int { return indexSyncStep(b, 188) }
+
+func indexSyncStep(b []byte, step int) int {
+	for i := 0; i+2*step < len(b); i++ {
+		if b[i] == 0x47 && b[i+step] == 0x47 && b[i+2*step] == 0x47 {
 			return i
 		}
 	}
 	return -1
+}
+
+// tsFound: b holds MPEG-TS packets of a known size (tsStep)
+func tsFound(b []byte) bool { _, i := tsStep(b); return i >= 0 }
+
+// tsStep: the packet size of an MPEG-TS stream and where its first packet's sync byte is (8 in a row: 188, else 192
+// = M2TS whose 4-byte timestamp comes before each packet, else 204 = 16 bytes of Reed-Solomon after it), -1 not yet
+func tsStep(b []byte) (int, int) {
+	for _, st := range [...]int{188, 192, 204} {
+		for i := 0; i+7*st < len(b); i++ {
+			run := 0
+			for run < 8 && b[i+run*st] == 0x47 {
+				run++
+			}
+			if run == 8 {
+				return st, i
+			}
+		}
+	}
+	return 0, -1
 }
 
 // shortE: a short message for the panel that keeps the original error (refused, unknown domain...)
@@ -1431,6 +1474,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 	first := true
 	refused := 0
 	stall := time.Duration(cfg().StallTimeout) * time.Second
+	pendDisc := false // a discontinuity of the source not passed on yet (its segment lost)
 	// switchTo: adaptive quality's quality j, from the next segment number of its playlist on
 	switchTo := func(j, pending int) bool {
 		u := abr.vars[j].uri
@@ -1470,6 +1514,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 				continue
 			}
 			pending := len(segs) - 1 - i
+			pendDisc = pendDisc || s.disc
 			sdur := time.Duration(float64(target) * float64(time.Second))
 			if s.dur > 0 {
 				sdur = time.Duration(s.dur * float64(time.Second))
@@ -1620,6 +1665,14 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 					defer h.qrel.Store(nil)
 				}
 			}
+			if pendDisc {
+				// the source's next timeline: a new output segment, marked (a new pull is marked already); with a logo
+				// the encoder's timestamps decide (the segmenter sees a jump)
+				if !first && h.logo.Load() == nil {
+					h.seg.discontinuity()
+				}
+				pendDisc = false
+			}
 			h.feed(data)
 			lastSeq, lastNew = n, time.Now()
 			h.dueAt.Store(lastNew.Add(sdur).UnixMilli()) // the next segment comes about a segment later
@@ -1643,6 +1696,8 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		if time.Since(lastNew) > stall+time.Duration(target)*time.Second {
 			return errors.New("no new segments (stalled)")
 		}
+		// every half target duration, changed or not (RFC 8216 6.3.4 waits a whole one after a change, like the players
+		// that hold 3 segments: a restreamer that plays near the live edge would wait up to 1.5 of them for a segment)
 		sleepCtx(ctx, time.Duration(max(1, target/2))*time.Second)
 		// a playlist that fails to refresh is asked again; the previous one keeps the position meanwhile
 		npl, nfinal, err := getRetry(ctx, get, media)
@@ -1731,6 +1786,7 @@ type hlsSeg struct {
 	uri, method, keyURI, mapURI string
 	iv                          []byte
 	dur                         float64 // #EXTINF (s)
+	disc                        bool    // #EXT-X-DISCONTINUITY before it: another timeline from it on
 }
 
 func hlsAttr(l, k string) string {
@@ -1758,9 +1814,12 @@ func parseMedia(pl, base string) (int64, []hlsSeg, int) {
 	var method, keyURI, mapURI string
 	var iv []byte
 	var dur float64
+	disc := false
 	for _, l := range strings.Split(pl, "\n") {
 		l = strings.TrimSpace(l)
 		switch {
+		case l == "#EXT-X-DISCONTINUITY":
+			disc = true
 		case strings.HasPrefix(l, "#EXTINF:"):
 			d, _, _ := strings.Cut(strings.TrimPrefix(l, "#EXTINF:"), ",")
 			dur, _ = strconv.ParseFloat(strings.TrimSpace(d), 64)
@@ -1779,8 +1838,8 @@ func parseMedia(pl, base string) (int64, []hlsSeg, int) {
 		case strings.HasPrefix(l, "#EXT-X-MAP:"):
 			mapURI = resolve(base, hlsAttr(l, "URI"))
 		case l != "" && !strings.HasPrefix(l, "#"):
-			segs = append(segs, hlsSeg{resolve(base, l), method, keyURI, mapURI, iv, dur})
-			dur = 0
+			segs = append(segs, hlsSeg{resolve(base, l), method, keyURI, mapURI, iv, dur, disc})
+			dur, disc = 0, false
 		}
 	}
 	if target <= 0 {

@@ -35,6 +35,7 @@ type hlsOrigin struct {
 	plan      func(n, try int) hlsMode
 	trickle   time.Duration
 	openDelay time.Duration // the first playlist answers that late
+	discAt    int           // #EXT-X-DISCONTINUITY before that segment (0: none)
 }
 
 func newHLSOrigin(t *testing.T, plan func(n, try int) hlsMode) (*hlsOrigin, *httptest.Server) {
@@ -56,6 +57,9 @@ func (o *hlsOrigin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		b := fmt.Sprintf("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:%d\n", max(0, last-4))
 		for n := max(0, last-4); n <= last; n++ {
+			if o.discAt > 0 && n == o.discAt {
+				b += "#EXT-X-DISCONTINUITY\n"
+			}
 			b += fmt.Sprintf("#EXTINF:2.0,\nseg%d.ts\n", n)
 		}
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
@@ -258,18 +262,26 @@ func hangProxy(t *testing.T, hang *atomic.Bool, hits *atomic.Int32) string {
 	return srv.URL
 }
 
-// gaps: the longest wait between two segments fully sent, segments from..to
-func (o *hlsOrigin) gaps(from, to int) time.Duration {
+// gaps: the longest wait between two segments fully sent (in time, the lost ones skipped), segments from..to, and
+// how many of them were never sent (lost: gone from the playlist meanwhile)
+func (o *hlsOrigin) gaps(from, to int) (time.Duration, int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var most time.Duration
-	for n := from + 1; n <= to; n++ {
-		a, b := o.done[n-1], o.done[n]
-		if !a.IsZero() && !b.IsZero() && b.Sub(a) > most {
-			most = b.Sub(a)
+	var prev time.Time
+	lost := 0
+	for n := from; n <= to; n++ {
+		d := o.done[n]
+		if d.IsZero() {
+			lost++
+			continue
 		}
+		if !prev.IsZero() && d.Sub(prev) > most {
+			most = d.Sub(prev)
+		}
+		prev = d
 	}
-	return most
+	return most, lost
 }
 
 // the channel's proxy stops answering (no error to fail over on): the request is cut after hlsFirstByte and asked again
@@ -299,10 +311,10 @@ func TestHLSProxyHangs(t *testing.T) {
 	if !o.waitServed(16, 60*time.Second) {
 		t.Fatalf("stuck after the proxy hung (other proxy asked %d times)", hitsB.Load())
 	}
-	gap := o.gaps(5, 16)
-	t.Logf("RESULT proxy hung: longest wait between two segments %.1f s, %d requests to the hung proxy after, %d by the other",
-		gap.Seconds(), hitsA.Load()-atHang, hitsB.Load())
-	if gap > 13*time.Second || hitsB.Load() == 0 || hitsA.Load()-atHang > 2 {
+	gap, lost := o.gaps(5, 16)
+	t.Logf("RESULT proxy hung: longest wait between two segments %.1f s, %d lost (the test playlist lists 10 s), %d requests to the hung proxy after, %d by the other",
+		gap.Seconds(), lost, hitsA.Load()-atHang, hitsB.Load())
+	if gap > 13*time.Second || lost > 1 || hitsB.Load() == 0 || hitsA.Load()-atHang > 2 {
 		t.Fatalf("wait %v, hung proxy asked %d more times, other %d", gap, hitsA.Load()-atHang, hitsB.Load())
 	}
 	if pathOf(a).bad == 0 && !pathOf(a).excluded() {
@@ -342,9 +354,9 @@ func TestHLSProxyDown(t *testing.T) {
 	if !o.waitServed(12, 50*time.Second) {
 		t.Fatalf("stuck after the proxy went down (other proxy asked %d times)", hitsB.Load())
 	}
-	gap := o.gaps(5, 12)
-	t.Logf("RESULT proxy down: longest wait between two segments %.1f s, %d by the other proxy", gap.Seconds(), hitsB.Load())
-	if gap > 5*time.Second || hitsB.Load() == 0 {
+	gap, lost := o.gaps(5, 12)
+	t.Logf("RESULT proxy down: longest wait between two segments %.1f s, %d lost, %d by the other proxy", gap.Seconds(), lost, hitsB.Load())
+	if gap > 5*time.Second || lost > 0 || hitsB.Load() == 0 {
 		t.Fatalf("wait %v, other proxy asked %d", gap, hitsB.Load())
 	}
 }

@@ -74,6 +74,7 @@ type Segmenter struct {
 	ptsPID   int
 	cur      []byte
 	curPTS   int64
+	lastTS   int64 // the last PTS of ptsPID (-1: none since the last break): a jump from it is a discontinuity
 	curWall  time.Time
 	segs     []segment
 	nextSeq  int64
@@ -106,7 +107,7 @@ func (s *Segmenter) keyBefore(sec int, minOff int64) int64 {
 }
 
 func newSegmenter() *Segmenter {
-	return &Segmenter{pmtPID: -1, vidPID: -1, ptsPID: -1, curPTS: -1}
+	return &Segmenter{pmtPID: -1, vidPID: -1, ptsPID: -1, curPTS: -1, lastTS: -1}
 }
 
 func (s *Segmenter) reset() {
@@ -116,11 +117,33 @@ func (s *Segmenter) reset() {
 		putSegMem(s.cur)
 	}
 	s.cur = nil
-	s.curPTS = -1
+	s.curPTS, s.lastTS = -1, -1
 	s.pmtPID, s.vidPID, s.ptsPID = -1, -1, -1
 	s.pat, s.pmt = nil, nil
 	s.keys = nil
 	s.disc = len(s.segs) > 0
+}
+
+// discontinuity: what follows is on another timeline (the source's EXT-X-DISCONTINUITY): the segment being cut ends
+// here and the next one is marked (RFC 8216 4.3.2.3)
+func (s *Segmenter) discontinuity() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.cur) > 0 {
+		s.finish(s.curDur(s.lastTS))
+	}
+	s.disc = len(s.segs) > 0
+	s.lastTS = -1
+}
+
+// tsJump: from PTS last to pts the clock jumped (an encoder that restarted, another programme's clock): backwards more
+// than 2 s (more than B-frames reorder) or ahead more than 10 s (ffmpeg's dts_delta_threshold); the 33-bit wrap is none
+func tsJump(pts, last int64) bool {
+	d := (pts - last) & (1<<33 - 1)
+	if d >= 1<<32 {
+		d -= 1 << 33
+	}
+	return d < -2*90000 || d > 10*90000
 }
 
 // seqs / seed: HLS numbering continued across an engine handover (higher numbers, discontinuity)
@@ -207,6 +230,15 @@ func (s *Segmenter) feed(p []byte, base int64) {
 					s.ptsAt.Store(v + 1)
 				}
 			}
+		}
+		if pts >= 0 {
+			// the clock jumped: the segment ends before it and the next is marked a discontinuity, like ffmpeg (which
+			// XC VM goes through) makes the jump harmless to the players
+			if s.lastTS >= 0 && tsJump(pts, s.lastTS) && len(s.cur) > 0 {
+				s.finish(s.curDur(s.lastTS))
+				s.disc = true
+			}
+			s.lastTS = pts
 		}
 		cut := (rai && pid == s.vidPID) || (s.vidPID < 0 && pid == 0 && pusi)
 		if cut {
@@ -335,7 +367,14 @@ func (s *Segmenter) playlist(prefix string) string {
 	if len(segs) > 0 {
 		fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n", segs[0].seq)
 	}
-	fmt.Fprintf(&b, "#EXT-X-DISCONTINUITY-SEQUENCE:%d\n", s.discSeq)
+	// the discontinuities before the first listed segment (RFC 8216 4.3.3.3): the ones gone, and the kept ones not listed
+	dseq := s.discSeq
+	for _, g := range s.segs[:len(s.segs)-len(segs)] {
+		if g.disc {
+			dseq++
+		}
+	}
+	fmt.Fprintf(&b, "#EXT-X-DISCONTINUITY-SEQUENCE:%d\n", dseq)
 	for _, g := range segs {
 		if g.disc {
 			b.WriteString("#EXT-X-DISCONTINUITY\n")

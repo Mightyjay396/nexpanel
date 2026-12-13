@@ -61,7 +61,7 @@ func sniffFile(path string) mediaSniff {
 		return mediaSniff{Container: "wmv", State: "ok"}
 	case n >= 4 && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0xBA:
 		return mediaSniff{Container: "mpg", State: "ok"}
-	case tsAt(head, 0, 188) || tsAt(head, 4, 192):
+	case tsAt(head, 0, 188) || tsAt(head, 4, 192) || tsAt(head, 0, 204):
 		return mediaSniff{Container: "ts", State: "ok"}
 	}
 	return mediaSniff{State: "unreadable"}
@@ -384,7 +384,7 @@ func sniffHead(head []byte) string {
 		return "wmv"
 	case n >= 4 && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0xBA:
 		return "mpg"
-	case tsAt(head, 0, 188) || tsAt(head, 4, 192):
+	case tsAt(head, 0, 188) || tsAt(head, 4, 192) || tsAt(head, 0, 204):
 		return "ts"
 	}
 	return ""
