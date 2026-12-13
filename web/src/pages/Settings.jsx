@@ -213,8 +213,11 @@ const SECTIONS = {
     ]],
   ]],
   integrations: ["Integrations", Plug, [
-    ["Cloudflare", [
+    ["Cloudflare and reverse proxies", [
       T("cloudflare", "Panel is behind Cloudflare", "Use the real viewer IP sent by Cloudflare (CF-Connecting-IP). Only trusted when the request really comes from Cloudflare."),
+      { key: "trusted_proxies", label: "Trusted proxies", type: "textarea", hint: "Your own reverse proxies in front of the servers (Nginx, HAProxy, Caddy...), one IP or CIDR per line, like Nginx set_real_ip_from. A request from one of them gives the viewer's real IP in the header below; any other request keeps the address it comes from. Cloudflare's addresses in the chain are recognised by themselves. If you use Allowed admin IPs, add your own IP there first." },
+      { key: "real_ip_header", label: "Header with the viewer's IP", type: "custom", render: (v, set) => <RealIPHeader value={v.real_ip_header} onChange={(x) => set("real_ip_header", x)} />, hint: "Automatic: X-Forwarded-For (read from the right, past your proxies and Cloudflare), else X-Real-IP, CF-Connecting-IP, True-Client-IP." },
+      { key: "realip_check", label: "Check", type: "custom", render: (v, set) => <RealIPCheck list={v.trusted_proxies || ""} onTrust={(x) => set("trusted_proxies", x)} /> },
     ]],
     ["TMDB (movie & series info)", [
       { key: "tmdb_api_key", label: "TMDB API key", hint: "API key (v3) or read access token from themoviedb.org > Settings > API. Enables the TMDB search in Movies and Series." },
@@ -264,6 +267,46 @@ const SECTIONS = {
     ]],
   ]],
 };
+
+const IP_HEADERS = ["auto", "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP"];
+
+function RealIPHeader({ value, onChange }) {
+  const v = value || "auto";
+  const other = !IP_HEADERS.includes(v);
+  const opts = [...IP_HEADERS.map((h) => ({ value: h, label: h === "auto" ? "Automatic" : h })), { value: "other", label: "Other header..." }];
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Select data-testid="field-real_ip_header" value={other ? "other" : v} options={opts} onChange={(e) => onChange(e.target.value === "other" ? "X-Client-IP" : e.target.value)} />
+      {other && <Input data-testid="field-real_ip_header-custom" value={v} onChange={(e) => onChange(e.target.value.trim())} placeholder="X-Client-IP" />}
+    </div>
+  );
+}
+
+// this page's own request, as the server saw it: who sent it, which forwarding headers, which IP was kept
+function RealIPCheck({ list, onTrust }) {
+  const [r, setR] = useState(null);
+  const [err, setErr] = useState("");
+  const load = async () => { setErr(""); try { setR(await api("/admin/settings/realip")); } catch (e) { setErr(e.message); } };
+  useEffect(() => { load(); }, []);
+  if (err) return <div className="text-[12px] text-red-300" data-testid="realip-check-error">{err}</div>;
+  if (!r) return <div className="text-[12px] text-slate-500">Checking...</div>;
+  const listed = list.split(/[\s,;]+/).includes(r.sender);
+  const via = r.sender !== r.ip;
+  return (
+    <div className="text-[12px] text-slate-300 space-y-1.5" data-testid="realip-check">
+      <div>Your IP as NexPanel sees it: <b data-testid="realip-check-ip">{r.ip}</b></div>
+      <div>This page was sent to the server by <b data-testid="realip-check-sender">{r.sender}</b>{r.headers?.length ? <> with <span data-testid="realip-check-headers">{r.headers.join(", ")}</span></> : " without forwarding headers"}.</div>
+      {via ? <div className="text-emerald-300" data-testid="realip-check-ok">Working: your real IP is read from the trusted proxy's header.</div>
+        : r.headers?.length > 0 && !listed ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-amber-300" data-testid="realip-check-hint">If {r.sender} is your reverse proxy, trust it so the viewers' real IPs are used.</span>
+            <Button data-testid="realip-trust-btn" onClick={() => onTrust((list.trim() ? list.trim() + "\n" : "") + r.sender)}>Trust {r.sender}</Button>
+          </div>
+        ) : listed ? <div className="text-amber-300" data-testid="realip-check-saved">{r.sender} is in the list: save the settings, then check again. If your IP is still the proxy's, choose the header your proxy sends.</div> : null}
+      <button type="button" className="text-blue-300 hover:text-blue-200 underline-offset-2 hover:underline" onClick={load} data-testid="realip-check-again">Check again</button>
+    </div>
+  );
+}
 
 function FlushCache() {
   const toast = useToast();

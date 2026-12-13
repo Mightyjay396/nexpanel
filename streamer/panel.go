@@ -389,6 +389,10 @@ type Settings struct {
 	PriorityBackup bool   `json:"priority_backup"`
 	AutoKickHours  int    `json:"user_auto_kick_hours"`
 	Cloudflare     bool   `json:"cloudflare"`
+	// Settings > Integrations > Reverse proxies (like Nginx set_real_ip_from / real_ip_header, recursive)
+	TrustedProxies string `json:"trusted_proxies"`
+	RealIPHeader   string `json:"real_ip_header"` // "auto": X-Forwarded-For, else X-Real-IP, CF-Connecting-IP, True-Client-IP
+	trustNets      []*net.IPNet
 	FloodLimit     int    `json:"flood_limit"`
 	FloodSeconds   int    `json:"flood_seconds"`
 	FloodExclude   string `json:"flood_ips_exclude"`
@@ -530,6 +534,7 @@ func applySettings(s Settings) {
 		set.PriorityBackup = s.PriorityBackup
 		set.AutoKickHours = max(0, s.AutoKickHours)
 		set.Cloudflare = s.Cloudflare
+		set.TrustedProxies, set.RealIPHeader, set.trustNets = s.TrustedProxies, s.RealIPHeader, trustList(s.TrustedProxies)
 		set.FloodLimit = max(0, s.FloodLimit)
 		set.FloodSeconds = max(1, s.FloodSeconds)
 		set.FloodExclude = s.FloodExclude

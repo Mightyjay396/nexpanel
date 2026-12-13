@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -9,7 +10,7 @@ func screenConn(id, ip string, line int64, ago time.Duration) { screenConnUA(id,
 
 func screenConnUA(id, ip, ua string, line int64, ago time.Duration) {
 	connMu.Lock()
-	conns[id] = &conn{id: id, line: line, kill: make(chan struct{}), started: time.Now().Add(-ago)}
+	conns[id] = &conn{id: id, line: line, kill: make(chan struct{}), started: time.Now().Add(-ago), refs: 1} // playing
 	localOpen[id] = map[string]any{"ip": ip, "ua": ua}
 	connMu.Unlock()
 }
@@ -99,11 +100,70 @@ func TestNewestDeviceWins(t *testing.T) {
 		t.Fatal("the old device keeps playing on a one-screen line")
 	}
 	screenConnUA("rep-b", "198.51.100.30", "Phone", 92, 0) // playing
+	defer func(w time.Duration) { zapWait = w }(zapWait)
+	zapWait = 300 * time.Millisecond
 	if e := admitLocal(l, "rep-c", "198.51.100.30", "Phone", "live", 7, "ts", "QA", false); e != nil {
 		t.Fatalf("channel change refused: %v", e)
 	}
+	time.Sleep(600 * time.Millisecond) // the player kept its old channel open: closed after zapWait
 	if !connKilled("rep-b") {
 		t.Fatal("channel change: the old channel kept")
+	}
+}
+
+// a line of 3 at one address with one app on each device (TVs, VLC): the device changing channel opens the new one
+// before closing the old one; the 2 others keep playing. Its old one never closing: the oldest goes after zapWait
+func TestZapSameAppKeepsOthers(t *testing.T) {
+	defer func(w time.Duration) { zapWait = w }(zapWait)
+	zapWait = 400 * time.Millisecond
+	l := &rLine{ID: 95, Max: 3}
+	ua := "VLC/3.0.21 LibVLC/3.0.21"
+	screenConnUA("zap-a", "198.51.100.50", ua, 95, 3*time.Minute)
+	screenConnUA("zap-b", "198.51.100.50", ua, 95, 2*time.Minute)
+	screenConnUA("zap-c", "198.51.100.50", ua, 95, time.Minute)
+	defer screenClean("zap-a", "zap-b", "zap-c", "zap-d", "zap-e")
+	if e := admitLocal(l, "zap-d", "198.51.100.50", ua, "live", 8, "ts", "QA", false); e != nil {
+		t.Fatalf("channel change refused: %v", e)
+	}
+	if connKilled("zap-a") || connKilled("zap-b") || connKilled("zap-c") {
+		t.Fatal("a device closed at once")
+	}
+	time.Sleep(100 * time.Millisecond)
+	connMu.Lock()
+	conns["zap-c"].refs, conns["zap-c"].grace = 0, 3*time.Second // its player closes the old channel
+	connMu.Unlock()
+	time.Sleep(700 * time.Millisecond)
+	if connKilled("zap-a") || connKilled("zap-b") {
+		t.Fatal("another device closed for a channel change")
+	}
+	screenConnUA("zap-d", "198.51.100.50", ua, 95, 0)
+	connMu.Lock()
+	delete(conns, "zap-c")
+	delete(localOpen, "zap-c")
+	connMu.Unlock()
+	if e := admitLocal(l, "zap-e", "198.51.100.50", ua, "live", 9, "ts", "QA", false); e != nil {
+		t.Fatalf("4th device refused: %v", e)
+	}
+	time.Sleep(700 * time.Millisecond)
+	if !connKilled("zap-a") || connKilled("zap-b") || connKilled("zap-d") {
+		t.Fatalf("a 4th device of the same app: the oldest must go (a %v b %v d %v)", connKilled("zap-a"), connKilled("zap-b"), connKilled("zap-d"))
+	}
+}
+
+// a viewer whose player already left (short grace) is freed first: no other device is closed for the new one
+func TestGoneViewerFreedFirst(t *testing.T) {
+	l := &rLine{ID: 96, Max: 2}
+	screenConnUA("gone-a", "198.51.100.60", "TV", 96, 2*time.Minute)
+	screenConnUA("gone-b", "203.0.113.60", "Phone", 96, time.Minute)
+	defer screenClean("gone-a", "gone-b", "gone-c")
+	connMu.Lock()
+	conns["gone-b"].refs, conns["gone-b"].grace = 0, 3*time.Second
+	connMu.Unlock()
+	if e := admitLocal(l, "gone-c", "192.0.2.60", "Box", "live", 9, "ts", "QA", false); e != nil {
+		t.Fatalf("refused: %v", e)
+	}
+	if connKilled("gone-a") || !connKilled("gone-b") {
+		t.Fatalf("the playing device closed or the gone one kept (a %v b %v)", connKilled("gone-a"), connKilled("gone-b"))
 	}
 }
 
@@ -141,5 +201,52 @@ func TestReplacedViewerGetsCardFirst(t *testing.T) {
 	time.Sleep(11 * time.Second)
 	if !connKilled("card-a") {
 		t.Fatal("never closed")
+	}
+}
+
+// a live MPEG-TS player that left is told to the panel at once (its place frees), coming back it is counted again
+func TestPlayerLeftTold(t *testing.T) {
+	defer func(w time.Duration) { leftAfter = w }(leftAfter)
+	leftAfter = 50 * time.Millisecond
+	wsUp.Store(true)
+	defer wsUp.Store(false)
+	for len(wsOut) > 0 {
+		<-wsOut
+	}
+	res := &AuthResult{ConnID: "left-a", LineID: 9301}
+	c := acquire(res, 3*time.Second)
+	connMu.Lock()
+	localOpen["left-a"] = map[string]any{"ip": "1.1.1.1", "ua": "VLC"}
+	connMu.Unlock()
+	defer func() { connMu.Lock(); delete(conns, "left-a"); delete(localOpen, "left-a"); connMu.Unlock() }()
+	c.release()
+	time.Sleep(250 * time.Millisecond)
+	connMu.Lock()
+	left, open := c.left, localOpen["left-a"] != nil
+	connMu.Unlock()
+	if !left || open {
+		t.Fatalf("left %v, still open %v", left, open)
+	}
+	found := false
+	for len(wsOut) > 0 {
+		if b := <-wsOut; strings.Contains(string(b), `"t":"left"`) && strings.Contains(string(b), "left-a") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the panel was not told")
+	}
+	if acquire(res, 3*time.Second) != c || c.left {
+		t.Fatal("coming back within its grace: the same viewer, counted again")
+	}
+	c.release()
+	// reconnecting at once (seek, retry): not told
+	for len(wsOut) > 0 {
+		<-wsOut
+	}
+	acquire(res, 3*time.Second)
+	time.Sleep(250 * time.Millisecond)
+	if len(wsOut) > 0 {
+		t.Fatal("a player back at once is not reported as left")
 	}
 }

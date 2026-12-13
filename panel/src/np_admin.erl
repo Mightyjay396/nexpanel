@@ -780,6 +780,15 @@ handle(<<"GET">>, [<<"content">>, Kind], Req, _U) ->
     np_util:ok(Req, J);
 handle(<<"GET">>, [<<"settings">>], Req, _U) ->
     np_util:ok(Req, masked_settings());
+%% Settings > Integrations > Trusted proxies > Check: this page's request as the server saw it
+handle(<<"GET">>, [<<"settings">>, <<"realip">>], Req, _U) ->
+    Engine = element(1, cowboy_req:peer(Req)) =:= {127, 0, 0, 1},
+    H = fun(K) -> case Engine of true -> cowboy_req:header(K, Req, <<>>); false -> <<>> end end,
+    Ip = np_util:ip(Req),
+    Sender = case H(<<"x-np-sender">>) of <<>> -> Ip; S -> S end,
+    Fwd = [F || F <- binary:split(H(<<"x-np-fwd">>), <<", ">>, [global, trim_all])],
+    np_util:ok(Req, #{<<"ip">> => Ip, <<"sender">> => Sender, <<"headers">> => Fwd,
+                      <<"trusted">> => np_util:ip_in(Sender, np_util:ss(<<"trusted_proxies">>))});
 %% Resellers > Edit > Their own domain > Test (the server domains are in Edit server > Domains)
 handle(<<"POST">>, [<<"domains">>, <<"check">>], Req, _U) ->
     {B, R} = np_util:body(Req),

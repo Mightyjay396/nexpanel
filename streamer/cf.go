@@ -49,12 +49,12 @@ func cfLoop() {
 	}
 }
 
-func fromCloudflare(ip string) bool {
-	a := net.ParseIP(ip)
-	if a == nil {
-		return false
-	}
-	for _, n := range *cfNets.Load() {
+func fromCloudflare(ip string) bool { return fromCloudflareIP(net.ParseIP(ip)) }
+
+func fromCloudflareIP(a net.IP) bool { return a != nil && inNets(a, *cfNets.Load()) }
+
+func inNets(a net.IP, nets []*net.IPNet) bool {
+	for _, n := range nets {
 		if n.Contains(a) {
 			return true
 		}
@@ -62,7 +62,79 @@ func fromCloudflare(ip string) bool {
 	return false
 }
 
-// clientIP: real viewer address (CF-Connecting-IP only when the request really comes from Cloudflare)
+// trustList: Settings > Integrations > Trusted proxies, one IP or CIDR per line (or comma-separated)
+func trustList(list string) []*net.IPNet {
+	var out []*net.IPNet
+	for _, e := range strings.FieldsFunc(list, func(c rune) bool { return c == ',' || c == ';' || c == ' ' || c == '\t' || c == '\r' || c == '\n' }) {
+		if a := net.ParseIP(e); a != nil {
+			bits := 128
+			if a.To4() != nil {
+				bits = 32
+			}
+			out = append(out, &net.IPNet{IP: a, Mask: net.CIDRMask(bits, bits)})
+		} else if _, n, err := net.ParseCIDR(e); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// hdrIP: one address of a forwarded header: 1.2.3.4, 1.2.3.4:5678, [2001:db8::1]:443, "2001:db8::1"
+func hdrIP(v string) net.IP {
+	v = strings.Trim(strings.TrimSpace(v), `"`)
+	if a := net.ParseIP(v); a != nil {
+		return a
+	}
+	if h, _, err := net.SplitHostPort(v); err == nil {
+		return net.ParseIP(h)
+	}
+	return nil
+}
+
+// fwdHeader: the viewer in a header set by a trusted proxy. A list (X-Forwarded-For) is read from the right, past
+// the trusted proxies and Cloudflare, so an address written by the viewer itself is never taken. hop: only proxies
+// in it (the farthest one is given).
+func fwdHeader(r *http.Request, name string, trusted []*net.IPNet) (ip string, hop bool) {
+	vals := r.Header.Values(name)
+	var far net.IP
+	for i := len(vals) - 1; i >= 0; i-- {
+		parts := strings.Split(vals[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			a := hdrIP(parts[j])
+			switch {
+			case a == nil && far == nil:
+				return "", false
+			case a == nil:
+				return far.String(), true
+			case !inNets(a, trusted) && !fromCloudflareIP(a):
+				return a.String(), false
+			}
+			far = a
+		}
+	}
+	if far == nil {
+		return "", false
+	}
+	return far.String(), true
+}
+
+// realIP: the request comes from a trusted proxy: the viewer from its header ("auto": X-Forwarded-For, else
+// X-Real-IP, CF-Connecting-IP, True-Client-IP); none: the proxy itself
+func realIP(r *http.Request, s *Settings) string {
+	if h := strings.TrimSpace(s.RealIPHeader); h != "" && !strings.EqualFold(h, "auto") {
+		ip, _ := fwdHeader(r, h, s.trustNets)
+		return ip
+	}
+	for _, h := range []string{"X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP"} {
+		if ip, hop := fwdHeader(r, h, s.trustNets); ip != "" && !hop {
+			return ip
+		}
+	}
+	return ""
+}
+
+// clientIP: real viewer address (CF-Connecting-IP only when the request really comes from Cloudflare, the
+// forwarded header only when it comes from one of Settings > Integrations > Trusted proxies)
 func clientIP(r *http.Request) string {
 	if h, ok := r.Context().Value(relayKey{}).(relayHit); ok {
 		return h.ip
@@ -71,12 +143,33 @@ func clientIP(r *http.Request) string {
 	if v := r.Header.Get("X-Np-Viewer"); v != "" && net.ParseIP(v) != nil && gatewayOf(r) > 0 {
 		return v
 	}
-	if cfg().Cloudflare {
-		if v := r.Header.Get("CF-Connecting-IP"); v != "" && fromCloudflare(ip) {
+	s := cfg()
+	if !s.Cloudflare && len(s.trustNets) == 0 {
+		return ip
+	}
+	a := net.ParseIP(ip)
+	if s.Cloudflare && fromCloudflareIP(a) {
+		if v := hdrIP(r.Header.Get("CF-Connecting-IP")); v != nil {
+			return v.String()
+		}
+	}
+	if a != nil && inNets(a, s.trustNets) {
+		if v := realIP(r, &s); v != "" {
 			return v
 		}
 	}
 	return ip
+}
+
+// the forwarding headers a request came with (Settings > Integrations > Check)
+func fwdNames(h http.Header) string {
+	var out []string
+	for _, k := range []string{"X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP", "Forwarded"} {
+		if h.Get(k) != "" {
+			out = append(out, k)
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // simple per-IP request limiter for stream/API endpoints

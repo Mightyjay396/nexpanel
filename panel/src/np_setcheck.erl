@@ -32,7 +32,7 @@
                    <<"dash_buffer_health">> => [<<"observe">>, <<"on">>, <<"off">>]}).
 
 -define(URLS, [<<"reminders_webhook">>, <<"test_download_url">>]).
--define(IP_LISTS, [<<"allowed_ips_admin">>, <<"flood_ips_exclude">>]).
+-define(IP_LISTS, [<<"allowed_ips_admin">>, <<"flood_ips_exclude">>, <<"trusted_proxies">>]).
 -define(NULLABLE, [<<"maintenance_until">>]).
 
 check(B, Old, Ip) when is_map(B) ->
@@ -118,6 +118,12 @@ text(K, V) ->
                 orelse bad(K, "needs days between 1 and 365 separated by commas (e.g. 7, 3, 1)");
         <<"maintenance_until">> ->
             (try calendar:rfc3339_to_system_time(binary_to_list(V)), true catch _:_ -> false end) orelse bad(K, "needs a date and time");
+        <<"real_ip_header">> ->
+            (V =:= <<"auto">> orelse re:run(V, "^[A-Za-z][A-Za-z0-9-]{0,63}$") =/= nomatch) orelse bad(K, "needs a header name (e.g. X-Forwarded-For) or auto");
+        <<"trusted_proxies">> ->
+            [X || X <- words(V), not ip_ok(X)] =:= [] orelse bad(K, ["has an invalid IP or CIDR: ", hd([X || X <- words(V), not ip_ok(X)])]),
+            [X || X <- words(V), lists:last(binary:split(X, <<"/">>)) =:= <<"0">>] =:= []
+                orelse bad(K, "cannot trust every address (/0): any viewer could choose its own IP");
         <<"detect_restream_ports">> ->
             lists:all(fun(C) -> case string:to_integer(C) of {N, <<>>} -> N >= 1 andalso N =< 65535; _ -> false end end, words(V))
                 orelse bad(K, "needs ports separated by commas (e.g. 80, 8080, 25461)");

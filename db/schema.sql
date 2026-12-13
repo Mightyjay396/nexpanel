@@ -1524,3 +1524,5 @@ ALTER TABLE servers ADD COLUMN IF NOT EXISTS extra_http_ports int[] NOT NULL DEF
 -- 1.6.9 (#18): player API "Duplicate streams in legacy apps" (live, movies, series), off like XC_VM; replaces 1.6.8's vod_extra_categories
 INSERT INTO settings(key, value) VALUES ('category_duplicates', 'false') ON CONFLICT (key) DO NOTHING;
 DELETE FROM settings WHERE key = 'vod_extra_categories';
+-- 1.6.15: Settings > Integrations > Trusted proxies (reverse proxies in front of the servers, like Nginx set_real_ip_from / real_ip_header)
+INSERT INTO settings(key, value) VALUES ('trusted_proxies', '""'), ('real_ip_header', '"auto"') ON CONFLICT (key) DO NOTHING;

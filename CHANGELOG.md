@@ -3,6 +3,28 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.15
+
+### Added
+- Settings > Integrations > Cloudflare and reverse proxies > **Trusted proxies** (like Nginx `set_real_ip_from` /
+  `real_ip_header`): your own reverse proxies in front of the servers, one IP or CIDR per line, and the **header with the
+  viewer's IP** (Automatic, X-Forwarded-For, X-Real-IP, CF-Connecting-IP, True-Client-IP or any other header). Only a
+  request coming from a trusted proxy uses the header; any other request keeps the address it comes from, so a viewer
+  cannot choose its own IP. X-Forwarded-For is read from the right, past the trusted proxies and Cloudflare's addresses
+  (Cloudflare, then your proxy, then NexPanel works as is). Automatic: X-Forwarded-For, else X-Real-IP, CF-Connecting-IP,
+  True-Client-IP. Every server (main and load balancers) uses it: connections, bans, anti-flood, countries, logs. A
+  Check shows your IP as NexPanel sees it, which address sent the page and its forwarding headers, with a button to
+  trust that address. Trusting every address (/0) is refused.
+
+### Fixed
+- Several devices of one line at the same address with the same app (two TVs with the same app, VLC on several
+  computers): a device changing channel opens the new one before closing the old one, and the line's oldest device
+  was closed, then the next one when changing channel again quickly. Now, when such a device opens a channel on a full
+  line, it has a few seconds (5 s at most) to close its old one before another connection is closed; a live MPEG-TS
+  viewer whose player left is told to the panel at once (not at the next heartbeat), also across the main server and
+  the load balancers. A device of another app or address still takes the oldest place at once (with the "too many
+  connections" card), and the limit stays the line's.
+
 ## 1.6.14
 
 ### Added

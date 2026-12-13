@@ -46,6 +46,7 @@ msg(<<"hb">>, M, S = #{node := N}) ->
     #{<<"kill">> := K} = np_lines:heartbeat(M, N),
     {[text(#{t => kill, ids => K}) || K =/= []], S};
 msg(<<"open">>, M, S = #{node := N}) -> np_cluster:role(N) =/= <<"proxy">> andalso np_lines:opened(M, N), {[], S};
+msg(<<"left">>, M, S = #{node := N}) -> np_lines:left(M, N), {[], S};
 msg(<<"resync">>, _, S = #{replica := true, node := N}) ->
     logger:warning("engine ~p: local copy differs from the panel, sending a full copy", [N]),
     {F, Seq} = np_sync:catch_up(0, N),

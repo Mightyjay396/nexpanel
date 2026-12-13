@@ -184,6 +184,8 @@ func panelProxy(pu *url.URL) *httputil.ReverseProxy {
 	orig := rp.Director
 	rp.Director = func(r *http.Request) {
 		ip := clientIP(r)
+		peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+		fwd := fwdNames(r.Header)
 		host := r.Host
 		proto := "http"
 		if r.TLS != nil {
@@ -191,6 +193,9 @@ func panelProxy(pu *url.URL) *httputil.ReverseProxy {
 		}
 		orig(r)
 		r.Header.Set("X-Real-IP", ip)
+		// Settings > Integrations > Check: who sent the request to this server, with which forwarding headers
+		r.Header.Set("X-Np-Sender", peer)
+		r.Header.Set("X-Np-Fwd", fwd)
 		// the viewer's country / network for the panel's playlist & API restrictions
 		cc, _ := geo(ip)
 		asn, _ := geoISP(ip)

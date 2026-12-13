@@ -24,6 +24,7 @@ type conn struct {
 	kicked  bool
 	moved   bool // served by the other engine since a handover: neither alive nor closed here
 	leaving bool // closed for another device of its line: its card first, then closed (replaceConns), not counted
+	left    bool // its player left (short grace): the panel was told, coming back it is counted again
 	started time.Time
 	rs      bool                    // restreamer line
 	card    atomic.Pointer[cardJob] // announcement card waiting for this viewer (card.go)
@@ -49,6 +50,7 @@ func acquire(res *AuthResult, grace time.Duration) *conn {
 	}
 	c.refs++
 	c.last = time.Now()
+	c.left = false
 	return c
 }
 
@@ -56,7 +58,35 @@ func (c *conn) release() {
 	connMu.Lock()
 	c.refs--
 	c.last = time.Now()
+	idle := c.refs <= 0 && c.grace <= promptCloseMax
 	connMu.Unlock()
+	if idle {
+		time.AfterFunc(leftAfter, func() { tellLeft(c) })
+	}
+}
+
+// promptCloseMax: a viewer whose grace is that short (live MPEG-TS) and whose player left is told to the panel at once
+const promptCloseMax = 5 * time.Second
+
+// leftAfter: a player reconnecting right away (seek, retry) is not reported as left
+var leftAfter = time.Second
+
+// tellLeft: on a full line, a device changing channel frees its old place before the panel would close another
+// device. Coming back within its grace it is counted again (announced like a new one).
+func tellLeft(c *conn) {
+	if draining.Load() || !wsUp.Load() {
+		return
+	}
+	connMu.Lock()
+	if conns[c.id] != c || c.refs > 0 || c.moved || c.killed || c.left {
+		connMu.Unlock()
+		return
+	}
+	c.left = true
+	delete(localOpen, c.id)
+	connMu.Unlock()
+	authForget([]string{c.id})
+	wsSend(map[string]any{"t": "left", "c": c.id, "l": c.line})
 }
 
 func (c *conn) touch() {
@@ -194,7 +224,7 @@ func closeConnsLocal(ids []string) {
 // engineVersion: the engine's own version, raised only when the engine code changes (an update that does not change
 // the engine leaves it running, channels stay on their sources). engineBuild: hash of the engine sources, set by the
 // release build (-ldflags "-X main.engineBuild=..."): the panel compares it to know whether an engine must be replaced.
-var engineVersion = "1.6.14"
+var engineVersion = "1.6.15"
 var engineBuild = "dev"
 
 var cpuPrev [2]uint64

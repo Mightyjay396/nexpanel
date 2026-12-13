@@ -1,7 +1,9 @@
 -module(np_lines).
--export([renewal_seen/1, preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/2, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([renewal_seen/1, preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, left/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/2, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
+%% a device of the same address and app changing channel on a full line: how long its old channel has to close
+-define(ZAP_WAIT_MS, 5000).
 
 
 deny(Code, Msg) -> {error, Code, Msg}.
@@ -761,6 +763,12 @@ viewers_left(Rows, Reason) ->
 connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
     F = fields(L, Type, Id, maps:get(<<"name">>, C), Ip, Ua, Fmt),
     case admit(L, Cid, F) of
+        wait ->
+            Node = get(np_node),
+            admit_later(L, Cid, F, Node, fun(<<"0">>) -> np_sync:push(Node, #{t => kill, ids => [Cid]});
+                                            (R) -> stats(R, L, Ip, Ua, Type, Id, Cid), viewer(R, Cid, L, F) end),
+            {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => [], <<"replace">> => [], <<"restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
+                   <<"content">> => conn_content(C)}};
         {<<"0">>, _} -> conn_full(429, <<"max connections reached">>);
         {R, {Close, Replace}} ->
             stats(R, L, Ip, Ua, Type, Id, Cid),
@@ -855,24 +863,89 @@ opened(M, Node) ->
     case np_db:row("SELECT id, username, owner_id, max_connections, is_restreamer, isp_lock, isp_asn, forced_country FROM lines WHERE id = $1", [np_util:int(maps:get(<<"l">>, M, 0), 0)]) of
         undefined -> np_sync:push(Node, #{t => kill, ids => [Cid]});
         L ->
+            gone(L, M, Node),
             Bad = np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) =:= <<"1">> orelse np_rsdetect:blocked(L, Ip, G(<<"ua">>)) orelse
                   not country_ok(L) orelse place_ok(L, G(<<"net">>)) =/= ok orelse
                   (no2nd(L) andalso other_ip(integer_to_binary(maps:get(<<"id">>, L)), Cid, Ip)) orelse
                   module_ok(L, G(<<"name">>), Type, Id, Ip, G(<<"ua">>)) =/= ok,
             F = started(fields(L, Type, Id, G(<<"name">>), Ip, G(<<"ua">>), G(<<"fmt">>)), M),
+            Done = fun(R) -> record_isp(L), record_country(L), stats(R, L, Ip, G(<<"ua">>), Type, Id, Cid), viewer(R, Cid, L, F) end,
             case Bad orelse admit(L, Cid, F) of
                 true -> np_sync:push(Node, #{t => kill, ids => [Cid]});
+                wait -> admit_later(L, Cid, F, Node, fun(<<"0">>) -> np_sync:push(Node, #{t => kill, ids => [Cid]}); (R) -> Done(R) end);
                 {<<"0">>, _} -> np_sync:push(Node, #{t => kill, ids => [Cid]});
                 {R, {Close, Replace}} ->
                     _ = Close =/= [] andalso np_sync:push(Node, #{t => kill, ids => Close}),
                     _ = Replace =/= [] andalso np_sync:push(Node, #{t => kill, ids => Replace, why => replaced}),
-                    record_isp(L),
-                    record_country(L),
-                    stats(R, L, Ip, G(<<"ua">>), Type, Id, Cid),
-                    viewer(R, Cid, L, F)
+                    Done(R)
             end
     end,
     ok.
+
+%% a viewer's player left (live MPEG-TS; its server tells it at once): its place is free for the line's other devices,
+%% coming back it is announced again
+left(M, Node) ->
+    case {maps:get(<<"c">>, M, null), maps:get(<<"l">>, M, null)} of
+        {C, L} when is_binary(C), is_integer(L) ->
+            LidB = integer_to_binary(L),
+            NodeB = integer_to_binary(Node),
+            case np_live:details([C]) of
+                [#{<<"line_id">> := LidB, <<"node">> := NodeB}] -> log_closed([C], <<"closed">>), np_live:remove([{C, LidB}]);
+                _ -> ok
+            end,
+            _ = np_cache:lget({np_pend, C}) =:= waiting andalso np_cache:lput({np_pend, C}, closed),
+            ok;
+        _ -> ok
+    end.
+
+%% the viewers of this line whose player already left, that its server freed for this new one ("gone")
+gone(L, M, Node) ->
+    case maps:get(<<"gone">>, M, []) of
+        G when is_list(G), G =/= [] ->
+            LidB = integer_to_binary(maps:get(<<"id">>, L)),
+            NodeB = integer_to_binary(Node),
+            Mine = [C || #{<<"conn_id">> := C, <<"line_id">> := Li, <<"node">> := Nd} <- np_live:details([X || X <- G, is_binary(X)]), Li =:= LidB, Nd =:= NodeB],
+            log_closed(Mine, <<"closed">>),
+            np_live:remove([{C, LidB} || C <- Mine]);
+        _ -> ok
+    end.
+
+%% a device of the same address and app (several TVs with one app, VLC) opens its new channel before closing the old
+%% one: up to ?ZAP_WAIT_MS for the old one to be reported closed (its server tells it at once), then the usual order
+admit_later(L, Cid, F, Node, Then) ->
+    Ctx = [{K, get(K)} || K <- [np_node, np_cc, np_asn, np_isp]],
+    np_cache:lput({np_pend, Cid}, waiting),
+    spawn(fun() ->
+              [put(K, V) || {K, V} <- Ctx],
+              R = (catch wait_room(L, Cid, F, Node, erlang:monotonic_time(millisecond) + ?ZAP_WAIT_MS)),
+              np_cache:ldel({np_pend, Cid}),
+              case R of
+                  B when is_binary(B) -> Then(B);
+                  gone -> ok;
+                  E -> logger:error("admit later ~p", [E])
+              end
+          end),
+    ok.
+
+wait_room(L, Cid, F, Node, Until) ->
+    Max = maps:get(<<"max_connections">>, L),
+    timer:sleep(250),
+    case np_cache:lget({np_pend, Cid}) =:= closed orelse np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) =:= <<"1">> of
+        true -> gone; % the new viewer left meanwhile, or was closed by an admin
+        false ->
+            case np_live:admit(Max, Cid, F) of
+                <<"0">> ->
+                    case erlang:monotonic_time(millisecond) >= Until of
+                        false -> wait_room(L, Cid, F, Node, Until);
+                        true ->
+                            {Close, Replace} = make_room(L, Max, F),
+                            _ = Close =/= [] andalso np_sync:push(Node, #{t => kill, ids => Close}),
+                            _ = Replace =/= [] andalso np_sync:push(Node, #{t => kill, ids => Replace, why => replaced}),
+                            np_live:admit(Max, Cid, F)
+                    end;
+                R -> R
+            end
+    end.
 
 %% when the viewer connected, as its server tells (kept across an engine update and a reconnect to the panel)
 started(F, M) ->
@@ -890,10 +963,18 @@ admit(L, Cid, F) ->
     Max = maps:get(<<"max_connections">>, L),
     case np_live:admit(Max, Cid, F) of
         <<"0">> when Max > 0 ->
-            Close = make_room(L, Max, F),
-            {np_live:admit(Max, Cid, F), Close};
+            case same_device(F) of
+                true -> wait;
+                false ->
+                    Close = make_room(L, Max, F),
+                    {np_live:admit(Max, Cid, F), Close}
+            end;
         R -> {R, {[], []}}
     end.
+
+%% the line already plays on this device (address and app): most likely it is changing channel
+same_device(#{<<"line_id">> := LidB, <<"ip">> := Ip, <<"ua">> := Ua}) ->
+    lists:any(fun(M) -> same_dev(M, Ip, Ua) end, np_live:details(np_live:line_cids(LidB))).
 
 make_room(L, Max, #{<<"line_id">> := LidB, <<"ip">> := Ip, <<"ua">> := Ua, <<"node">> := Node}) ->
     Cids = np_live:line_cids(LidB),
@@ -951,6 +1032,7 @@ heartbeat(B, Node) ->
         _ -> ok
     end,
     log_closed([C || #{<<"c">> := C} <- Closed], <<"closed">>),
+    [np_cache:lput({np_pend, C}, closed) || #{<<"c">> := C} <- Closed, np_cache:lget({np_pend, C}) =:= waiting],
     Kills = np_live:take_kills(Node),
     np_live:refresh([{C, L} || #{<<"c">> := C, <<"l">> := L} <- Alive, not lists:member(C, Kills)]),
     np_live:remove([{C, L} || #{<<"c">> := C, <<"l">> := L} <- Closed]),

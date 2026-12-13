@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"runtime/debug"
 	"slices"
@@ -361,32 +362,27 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 		connMu.Unlock()
 		return deny(429, "max connections reached")
 	}
-	// full: the same device closes first, then the same address, then the oldest (as the panel); another device
-	// closed sees the card on its picture first (replaceConns), restreamers excepted
-	var victims, replaced []string
+	// full: the viewers already gone (their player left, short grace) are freed first and the panel is told with this
+	// one. Then, with the panel reachable, it decides (it sees every server); without it: the same device first, then
+	// the same address, then the oldest. A device of the same address and app (several TVs with one app, VLC) that
+	// opens its new channel before closing the old one gets zapWait for it: else another device would be closed
+	var victims, replaced, gone []string
+	settle := false
 	if len(same) >= l.Max {
-		rank := func(c *conn) int {
-			o := localOpen[c.id]
-			switch {
-			case o != nil && anyStr(o["ip"]) == ip && anyStr(o["ua"]) == ua:
-				return 0
-			case o != nil && anyStr(o["ip"]) == ip:
-				return 1
-			}
-			return 2
-		}
-		sort.Slice(same, func(i, j int) bool {
-			if ri, rj := rank(same[i]), rank(same[j]); ri != rj {
-				return ri < rj
-			}
-			return same[i].started.Before(same[j].started)
-		})
-		for _, c := range same[:len(same)-l.Max+1] {
-			if !l.Rs && rank(c) != 0 {
-				replaced = append(replaced, c.id)
+		var active []*conn
+		for _, c := range same {
+			if idleConn(c) {
+				gone = append(gone, c.id)
 			} else {
-				victims = append(victims, c.id)
+				active = append(active, c)
 			}
+		}
+		switch {
+		case len(active) < l.Max || wsUp.Load():
+		case hasDevice(active, ip, ua):
+			settle = true
+		default:
+			victims, replaced = pickVictims(active, l, ip, ua, len(active)-l.Max+1)
 		}
 	}
 	cc, _ := geo(ip)
@@ -396,10 +392,97 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 		"started": time.Now().Unix()}
 	localOpen[cid] = o
 	connMu.Unlock()
-	closeConns(victims)
+	closeConns(append(victims, gone...))
 	replaceConns(replaced)
+	if settle {
+		go settleLater(l, cid, ip, ua)
+	}
+	if len(gone) > 0 {
+		o2 := maps.Clone(o)
+		o2["gone"] = gone
+		o = o2
+	}
 	wsSend(o)
 	return nil
+}
+
+// zapWait: how long a device changing channel on a full line has to close its old one (see admitLocal, np_lines)
+var zapWait = 2500 * time.Millisecond
+
+// idleConn (connMu held): its player left and it only waits a short grace (live MPEG-TS): nobody watches it
+func idleConn(c *conn) bool { return c.refs <= 0 && c.grace <= promptCloseMax }
+
+// hasDevice (connMu held): one of these viewers is the same device (address and app)
+func hasDevice(cs []*conn, ip, ua string) bool {
+	for _, c := range cs {
+		if o := localOpen[c.id]; o != nil && anyStr(o["ip"]) == ip && anyStr(o["ua"]) == ua {
+			return true
+		}
+	}
+	return false
+}
+
+// pickVictims (connMu held): the n to close for a new viewer: the same device first, then the same address, then the
+// oldest (as the panel); another device closed sees the card on its picture first (replaceConns), restreamers excepted
+func pickVictims(cs []*conn, l *rLine, ip, ua string, n int) (victims, replaced []string) {
+	rank := func(c *conn) int {
+		o := localOpen[c.id]
+		switch {
+		case o != nil && anyStr(o["ip"]) == ip && anyStr(o["ua"]) == ua:
+			return 0
+		case o != nil && anyStr(o["ip"]) == ip:
+			return 1
+		}
+		return 2
+	}
+	cs = slices.Clone(cs)
+	sort.Slice(cs, func(i, j int) bool {
+		if ri, rj := rank(cs[i]), rank(cs[j]); ri != rj {
+			return ri < rj
+		}
+		return cs[i].started.Before(cs[j].started)
+	})
+	for _, c := range cs[:min(n, len(cs))] {
+		if !l.Rs && rank(c) != 0 {
+			replaced = append(replaced, c.id)
+		} else {
+			victims = append(victims, c.id)
+		}
+	}
+	return
+}
+
+// settleLater (panel unreachable): the line stays full zapWait after a device of the same address and app opened
+// a channel: its old one did not close, the usual order applies
+func settleLater(l *rLine, cid, ip, ua string) {
+	deadline := time.Now().Add(zapWait)
+	for {
+		time.Sleep(100 * time.Millisecond)
+		connMu.Lock()
+		if c, ok := conns[cid]; ok && c.killed || localOpen[cid] == nil {
+			connMu.Unlock()
+			return // the new viewer is gone itself
+		}
+		var active []*conn
+		for _, c := range conns {
+			if c.line == l.ID && c.id != cid && !c.killed && !c.leaving && !c.moved && !idleConn(c) {
+				active = append(active, c)
+			}
+		}
+		if len(active) < l.Max {
+			connMu.Unlock()
+			return
+		}
+		if time.Now().Before(deadline) {
+			connMu.Unlock()
+			continue
+		}
+		victims, replaced := pickVictims(active, l, ip, ua, len(active)-l.Max+1)
+		connMu.Unlock()
+		closeConns(victims)
+		replaceConns(replaced)
+		return
+	}
 }
 
 // a channel edited while this server could not be told (the panel sends its reload once: a server reconnecting
