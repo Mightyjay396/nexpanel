@@ -121,6 +121,18 @@ route([<<"internal">>, <<"video">>, Kind], Req, _Node) ->
         _ -> np_util:err(Req, 404, <<"No video">>)
     end;
 route([<<"internal">>, <<"settings">>], Req, _Node) -> np_util:ok(Req, engine_settings());
+%% the modules' app API (module.json "app"): an app's /module_api/ID/X, checked by the engine
+route([<<"internal">>, <<"module_app">>, Id | _], Req, Node) -> np_modules:app(Id, Req, Node);
+%% where the main server sends the apps' /module_api/...: a load balancer online (picked like a viewer's), none: {}
+route([<<"internal">>, <<"module_app_lb">>], Req, 1) ->
+    Cc = string:uppercase(np_util:bin(proplists:get_value(<<"cc">>, cowboy_req:parse_qs(Req), <<>>))),
+    Lbs = [I || #{<<"id">> := I, <<"role">> := <<"lb">>, <<"enabled">> := true} <- np_cluster:servers()],
+    R = case Lbs =/= [] andalso np_cluster:pick(Lbs, #{cc => Cc}) of
+            {ok, I, S} when I =/= 1 ->
+                case np_cluster:redirect(S, #{cc => Cc}) of M when is_map(M) -> maps:with([<<"redirect">>, <<"redirect_tls">>], M); _ -> #{} end;
+            _ -> #{}
+        end,
+    np_util:ok(Req, R);
 %% a reseller's renewal card (the engine draws it: renewal.go)
 route([<<"internal">>, <<"renewal_card">>, Owner], Req, _Node) ->
     case np_rcards:def(np_util:int(Owner, 0)) of

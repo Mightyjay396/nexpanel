@@ -8,12 +8,12 @@
 -export([list/0, market/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, libraries/3, check_updates/0,
          example/0, example_zip/0, review_example/2, viewer_source/2,
          enable/4, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2,
-         wants/1, connect_ok/1, ui/0, panel_ui/1, reseller_menu/0, reseller_frame/1, reseller_proxy/3]).
+         wants/1, connect_ok/1, ui/0, panel_ui/1, reseller_menu/0, reseller_frame/1, reseller_proxy/3, app/3]).
 
 -define(PORT0, 26100).
 %% module API: what module.json, the SDK, the hooks and the events offer (examples/modules/README.md). Kept working in every
 %% later version; a change that would break modules gets a new number, the old one still served
--define(API, 3).
+-define(API, 4).
 -define(EVENTS, [<<"activity">>, <<"stream">>, <<"viewer">>, <<"line">>, <<"content">>, <<"server">>, <<"security">>]).
 -define(MAX_ZIP, 30000000).
 -define(MAX_FILES, 200000000).
@@ -745,7 +745,7 @@ vparts(V) -> [case string:to_integer(P) of {I, _} when is_integer(I) -> I; _ -> 
 %% /api/admin/modules/ID/api/... (logged-in admin with the Modules permission) -> the module's program
 proxy(Id, Req, U) ->
     User = np_util:enc(maps:with([<<"id">>, <<"username">>, <<"role">>], U)),
-    forward(Id, Req, <<"/api/admin/modules/", Id/binary, "/api">>, <<>>, [{"x-np-user", binary_to_list(User)}]).
+    forward(Id, Req, <<"/api/admin/modules/", Id/binary, "/api">>, <<>>, [{"x-np-user", binary_to_list(User)}], "user").
 
 %% modules are reached only through the panel: their pages need a ticket given to a logged-in admin (Modules permission)
 %% when the panel opens the page; it is kept 4 h in a cookie limited to /modules/ID/ for the page's own files
@@ -771,10 +771,11 @@ ticket_ok(Id, T) ->
 
 %% Under: where the request lands in the program ("" for admins, "/reseller" for resellers: a reseller never reaches the
 %% admin paths of a module). No "..", "." or encoded / . \ in the path: the program's own router cannot be led elsewhere
-forward(Id, Req0, Prefix, Under, Extra) ->
+forward(Id, Req0, Prefix, Under, Extra, For) ->
     Path = cowboy_req:path(Req0),
     Rest = case binary:part(Path, byte_size(Prefix), byte_size(Path) - byte_size(Prefix)) of <<>> -> <<"/">>; X -> X end,
-    case {safe_path(Rest), gen_server:call(?MODULE, {port_of, Id})} of
+    Prog = case For of "app" -> maps:get(Id, maps:get(apps, live(), #{}), undefined); _ -> gen_server:call(?MODULE, {port_of, Id}) end,
+    case {safe_path(Rest), Prog} of
         {false, _} -> np_util:err(Req0, 400, <<"Bad path">>);
         {_, undefined} -> np_util:err(Req0, 503, <<"This module is not running">>);
         {true, {Port, Secret}} ->
@@ -785,13 +786,14 @@ forward(Id, Req0, Prefix, Under, Extra) ->
                 too_big -> np_util:err(Req, 413, <<"Too big">>);
                 _ ->
                     M = list_to_atom(string:lowercase(binary_to_list(cowboy_req:method(Req)))),
-                    Hdr = [{"x-np-module-secret", binary_to_list(Secret)}, {"x-np-for", "user"}, {"x-real-ip", binary_to_list(np_util:ip(Req))} | Extra],
+                    Hdr = [{"x-np-module-secret", binary_to_list(Secret)}, {"x-np-for", For}, {"x-real-ip", binary_to_list(np_util:ip(Req))} | Extra],
                     Ct = binary_to_list(cowboy_req:header(<<"content-type">>, Req, <<"application/octet-stream">>)),
                     R = case lists:member(M, [post, put, patch, delete]) of
                             true -> {Url, Hdr, Ct, Body};
                             false -> {Url, Hdr}
                         end,
-                    case httpc:request(M, R, [{timeout, 60000}, {connect_timeout, 5000}, {autoredirect, false}], [{body_format, binary}]) of
+                    Tmo = case For of "app" -> 10000; _ -> 60000 end,
+                    case httpc:request(M, R, [{timeout, Tmo}, {connect_timeout, 5000}, {autoredirect, false}], [{body_format, binary}]) of
                         {ok, {{_, Code, _}, RH, RB}} ->
                             Keep = maps:from_list([{list_to_binary(K), list_to_binary(V)} || {K, V} <- RH, lists:member(K, ["content-type", "location", "cache-control", "content-disposition"])]),
                             %% an answer is data for the module's page, never a page of the panel's site (no script runs from it)
@@ -1026,14 +1028,58 @@ reseller_proxy(Id, Req, U) ->
     case for_resellers(Id) of
         true ->
             User = np_util:enc(maps:with([<<"id">>, <<"username">>, <<"role">>], U)),
-            forward(Id, Req, <<"/api/reseller/modules/", Id/binary, "/api">>, <<"/reseller">>, [{"x-np-user", binary_to_list(User)}]);
+            forward(Id, Req, <<"/api/reseller/modules/", Id/binary, "/api">>, <<"/reseller">>, [{"x-np-user", binary_to_list(User)}], "user");
         false -> np_util:err(Req, 404, <<"Not found">>)
     end.
+
+%% module API 4, "app": true: /internal/module_app/ID/X from a server's engine (an app's /module_api/ID/X) -> the program's
+%% /app/X with x-np-for "app" and x-np-viewer (the line, never its password). The engine of a load balancer checked the
+%% line on its copy (x-np-viewer: its id), the main one sends the login (x-np-login) checked here
+app(Id, Req, Node) ->
+    case maps:is_key(Id, maps:get(apps, live(), #{})) andalso app_viewer(Req, Node) of
+        false -> np_util:err(Req, 404, <<"Not found">>);
+        {ok, V} -> forward(Id, Req, <<"/internal/module_app/", Id/binary>>, <<"/app">>, [{"x-np-viewer", binary_to_list(np_util:enc(V))}], "app");
+        {error, Code, Msg} -> np_util:err(Req, Code, Msg)
+    end.
+
+app_viewer(Req, Node) ->
+    V = b64json(cowboy_req:header(<<"x-np-viewer">>, Req)),
+    Ip = np_util:bin(maps:get(<<"ip">>, V, <<>>)),
+    Row = case b64json(cowboy_req:header(<<"x-np-login">>, Req)) of
+              #{<<"u">> := U, <<"p">> := P} when is_binary(U), is_binary(P), U =/= <<>> ->
+                  case np_db:row(np_lines:line_sql(), [U]) of
+                      #{<<"password">> := Pw} = L when is_binary(Pw), byte_size(Pw) =:= byte_size(P) ->
+                          case crypto:hash_equals(Pw, P) of true -> L; false -> np_lines:auth_fail(Ip, U, P), bad end;
+                      _ -> np_lines:auth_fail(Ip, U, P), bad
+                  end;
+              _ ->
+                  np_db:row("SELECT id, username, enabled, owner_id, (expires_at IS NULL OR expires_at > now()) AS valid, is_restreamer, is_trial "
+                            "FROM lines WHERE id = $1", [np_util:int(maps:get(<<"line_id">>, V, 0), 0)])
+          end,
+    case Row of
+        _ when Ip =/= <<>> andalso is_map(Row) -> app_viewer(Row, Ip, V, Node);
+        _ -> {error, 401, <<"invalid credentials">>}
+    end.
+
+app_viewer(L, Ip, V, Node) ->
+    case {np_lines:banned(Ip), maps:get(<<"enabled">>, L), maps:get(<<"valid">>, L)} of
+        {true, _, _} -> {error, 403, <<"ip blocked">>};
+        {_, false, _} -> {error, 403, <<"line disabled">>};
+        {_, _, false} -> {error, 403, <<"line expired">>};
+        _ ->
+            {ok, (maps:with([<<"username">>, <<"owner_id">>, <<"is_trial">>, <<"is_restreamer">>], L))#{
+                <<"line_id">> => maps:get(<<"id">>, L), <<"ip">> => Ip, <<"country">> => np_util:bin(maps:get(<<"country">>, V, <<>>)), <<"server_id">> => Node}}
+    end.
+
+b64json(B) when is_binary(B) ->
+    try json:decode(base64:decode(B, #{mode => urlsafe, padding => false})) of M when is_map(M) -> M; _ -> #{} catch _:_ -> #{} end;
+b64json(_) -> #{}.
 
 %% what the busy paths (each connection, each event) read without asking this process
 pub(S = #{run := Run}) ->
     V = #{wants => lists:usort(lists:append([maps:get(events, M, []) || M <- maps:values(Run)])),
-          connect => lists:sort([{Id, P, Sc, H} || {Id, #{tcp := P, secret := Sc} = M} <- maps:to_list(Run), H <- [maps:get(connect, M, undefined)], H =/= undefined])},
+          connect => lists:sort([{Id, P, Sc, H} || {Id, #{tcp := P, secret := Sc} = M} <- maps:to_list(Run), H <- [maps:get(connect, M, undefined)], H =/= undefined]),
+          apps => maps:from_list([{Id, {P, Sc}} || {Id, #{tcp := P, secret := Sc, app := true}} <- maps:to_list(Run)])},
     case persistent_term:get({?MODULE, live}, undefined) of
         V -> ok;
         _ -> persistent_term:put({?MODULE, live}, V)
@@ -1268,7 +1314,8 @@ start_mod1(Id, S = #{run := Run}, Back) ->
                                     S2 = log(Id, <<"[panel] started on port ", (integer_to_binary(Tcp))/binary>>, S),
                                     spawn(fun() -> reload_sources(Id) end),
                                     S2#{run := Run#{Id => #{port => Port, tcp => Tcp, secret => Secret, gen => Gen, backoff => Back,
-                                                            events => events_of(Mf), connect => hook(Mf, <<"connect">>)}}}
+                                                            events => events_of(Mf), connect => hook(Mf, <<"connect">>),
+                                                            app => maps:get(<<"app">>, Mf, false) =:= true}}}
                             catch _:E -> set_status(Id, np_util:bin(io_lib:format("error: cannot start (~p)", [E]))), S
                             end
                     end

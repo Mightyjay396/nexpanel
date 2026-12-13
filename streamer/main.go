@@ -347,6 +347,9 @@ func edge(panel http.Handler) http.Handler {
 			case p[0] == "internal":
 				http.Error(w, "forbidden", 403)
 				return
+			case p[0] == "module_api":
+				serveModuleApp(w, r, p)
+				return
 			case !(streamPath[p[0]] || (len(p) == 3 && !reserved[p[0]])):
 				// a form sent to a load balancer's address (an API call) reaches the panel as it was sent (307 keeps the method and the body)
 				code := http.StatusFound
@@ -385,6 +388,8 @@ func edge(panel http.Handler) http.Handler {
 			serveNexStatus(w, r, p[1])
 		case len(p) == 4 && p[0] == "relay":
 			serveRelay(w, r, p[1], p[2], p[3])
+		case p[0] == "module_api":
+			serveModuleApp(w, r, p)
 		case len(p) == 3 && !reserved[p[0]] && isNum(strings.TrimSuffix(strings.TrimSuffix(p[2], ".ts"), ".m3u8")):
 			serveLive(w, r, p[0], p[1], p[2])
 		default:
@@ -398,7 +403,9 @@ var reserved = map[string]bool{"api": true, "assets": true, "internal": true, "l
 	// XC VM / XUI account-in-path APIs (/epg/U/P, /playlist/U/P, /player_api/U/P): never a /U/P/id stream, even with a numeric password
 	"epg": true, "playlist": true, "player_api": true,
 	// logos and posters saved on the main server (/images/<name>, like XC VM / XUI): the panel's, never a stream
-	"images": true}
+	"images": true,
+	// the modules' app API (modapp.go)
+	"module_api": true}
 
 // paths a load balancer serves itself (everything else goes to the main panel)
 var streamPath = map[string]bool{"nexstatus": true, "nexvideo": true, "live": true, "movie": true, "series": true, "hls": true, "timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true}

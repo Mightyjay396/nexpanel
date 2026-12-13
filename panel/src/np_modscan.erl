@@ -85,6 +85,8 @@ manifest_risks(Mf, OldMf) ->
         perm_risks(maps:get(<<"permissions">>, Mf, []), R) ++
         [R(<<"warning">>, <<"connect_hook">>, <<"Can refuse viewers' connections (it is asked before each new connection)">>, <<"hooks">>)
          || is_map(maps:get(<<"hooks">>, Mf, #{})), maps:is_key(<<"connect">>, maps:get(<<"hooks">>, Mf, #{}))] ++
+        [R(<<"info">>, <<"app_api">>, <<"The apps of the lines reach its program (/app/...) through the servers, with the viewer's line (never its password)">>, <<"app">>)
+         || maps:get(<<"app">>, Mf, false) =:= true] ++
         [R(<<"warning">>, <<"reseller_pages">>, <<"Resellers see its pages: ", (join([maps:get(<<"label">>, E, <<"?">>) || E <- RM, is_map(E)]))/binary>>, <<"reseller_menu">>)
          || RM <- [maps:get(<<"reseller_menu">>, Mf, [])], is_list(RM), RM =/= []] ++
         [R(<<"warning">>, <<"panel_script">>, <<"Runs its own code in the panel's pages (", (join(Who))/binary,

@@ -77,6 +77,7 @@ package.json         optional, Node.js "dependencies" (or server/package.json): 
   "requires": { "api": 2, "packages": ["ffmpeg"] },          // older panel refused (see Kept across updates); system packages (see Libraries)
   "permissions": ["lines"],                                   // act in the panel like an admin on these pages
   "hooks": { "connect": "/connect" },                         // accept or refuse each new connection
+  "app": true,                                                // the apps reach /app/... (API 4, see The apps' API)
   "ui": {                                                     // more places in the admin pages
     "widgets": [{ "label": "Latest notes", "path": "/widget", "height": 200, "wide": false }],
     "buttons": [{ "on": "lines", "label": "Note", "path": "/line-button", "bulk": true }],
@@ -92,9 +93,9 @@ others are points to check), and marked **new** when an update adds it.
 
 ## Kept across updates
 
-Everything on this page is the **module API 3** (API 2 + `panel_ui`): panel updates keep it working as it is. A module never needs to change a
+Everything on this page is the **module API 4** (API 2 + `panel_ui` (3) + `app` (4)): panel updates keep it working as it is. A module never needs to change a
 file of the panel or of the streaming engine (they are replaced by each update); if something is missing, ask for it to be
-added here. `"requires": {"api": 3}` makes an older panel refuse the module with a clear message;
+added here. `"requires": {"api": 4}` makes an older panel refuse the module with a clear message;
 `GET /api/module_sdk/ID/info` gives the panel's API number and version.
 
 ## The program
@@ -153,6 +154,7 @@ Requests of the module pages to `/api/admin/modules/ID/api/X` reach the program 
 | `user` | a module page, for the user in `x-np-user` (role `admin`, or `reseller` on `/reseller/...` only) |
 | `cron`, `events`, `connect` | the panel itself |
 | `source`, `epg` | the engine / the guide import read a channel or a guide given by the module: answer only what any viewer may see |
+| `app` | an app of a line (`/app/...` only, with `x-np-viewer`), see The apps' API |
 
 (a channel made for each viewer has `x-np-viewer`, see below). Its output is in **Modules > Program log**.
 
@@ -263,6 +265,27 @@ Example: `modules/classic-ui` in the NexPanel repository (top menu, mobile menu,
   server reads `GET /path` from the program (`x-np-for: source`) like any source; the other servers take it from the main
   one. Only admins with the Modules permission can set a module as a source.
 - **A guide given by the module**: EPG source `module://ID/path.xml` (XMLTV, `x-np-for: epg`).
+
+## The apps' API (module API 4)
+
+With `"app": true`, the apps of the lines (Android TV, phones, set-top boxes) call the module like `player_api.php`:
+
+```
+GET|POST|PUT|DELETE /module_api/ID/PATH?username=LINE&password=PASS   (on the server's address, or HTTP Basic with the same)
+```
+
+- The main server sends these requests to a load balancer online (`307`, method and body kept: follow it and keep using
+  that address for a while); without load balancers it answers itself.
+- The server checks the line (password, enabled, not expired, IP not banned): `401` / `403` otherwise, and wrong
+  passwords count like any wrong login. Then the program gets `PATH` as **`/app/PATH`**, with `x-np-for: app` and
+  `x-np-viewer`: `{"line_id", "username", "owner_id", "is_trial", "is_restreamer", "ip", "country", "server_id"}`
+  (never the password, never in `username`/`password` of the query: they are removed).
+- **Keep the main server free**: an answer with `Cache-Control: public, max-age=N` (N up to 60) is the same for every
+  viewer: each load balancer keeps it N seconds and asks once for all the viewers asking at the same moment.
+  `private, max-age=N` is kept for that line only; anything else (`no-store`, nothing) is asked each time. If the main
+  server cannot be reached, a kept answer is still given for 2 more minutes.
+- Requests: 64 KB at most; answers: 2 MB, 10 s. 30 requests a second per address.
+- Give only what a viewer may see: never another line's username, id or anything private, in a public answer least of all.
 
 ## A channel made by the module, for each viewer
 

@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.14
+
+### Added
+- Module API 4: a module with `"app": true` in its module.json gets an API for the apps of the lines, called like
+  player_api.php at `/module_api/ID/PATH` with the line's username and password. The main server sends these requests to
+  a load balancer, which checks the line from its own copy, keeps a few seconds the answers the module marks public
+  (one question to the main server for all the viewers asking at the same moment, the last answer still given for 2 min
+  if the main server cannot be reached) and asks the main server for the rest over the encrypted link. The program gets
+  `/app/PATH` with the viewer's line in `x-np-viewer`, never its password. The safety check shows it. See
+  examples/modules/README.md, "The apps' API".
+
 ## 1.6.13
 
 ### Changed
