@@ -23,6 +23,8 @@ start(_Type, _Args) ->
     %% hand the internal key to the local engine (so it need not read NP_INTERNAL_KEY from .env), now and every 10 s,
     %% then once it is sealed and pushed, drop the plaintext key from the env (the sealed core store becomes the only copy)
     spawn(fun key_push_loop/0),
+    %% Logs > Panel errors: the panel's warnings and errors also go to the database (np_errlog)
+    _ = np_errlog:install(),
     Web = np_util:env("NP_WEB_DIR"),
     Dispatch = cowboy_router:compile([{'_', [
         {"/assets/[...]", cowboy_static, {dir, Web ++ "/assets", [{mimetypes, cow_mimetypes, all}]}},

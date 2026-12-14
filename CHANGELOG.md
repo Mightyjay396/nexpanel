@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.17
+
+### Added
+- **Logs > Panel errors** (GitHub #19): the panel's own warnings and errors, kept 14 days, with level, place and
+  message, filtered by level, dates and search. Passwords, keys and tokens are masked; at most 20 entries a second and 200 a minute.
+- **Credit ledger like XC VM's Credit Logs** (Logs > Credit ledger, and Activity > Credits for resellers): the
+  **Line** the credits were spent on (link to the line), **By** (who did it; resellers see "Admin" for an
+  administrator) and a **Spent / Added** filter; the search also finds the line's username.
+- **The reseller's own domain, like XC VM's Reseller DNS**: a reseller sets it in **My account > My domain** (with a
+  test of the address), and for his sub-resellers when he adds or edits them. It is written in the links of the lines
+  they create; empty = the panel's address. Admins still set it in Resellers > Edit.
+
+### Changed
+- Adding a load balancer or a proxy waits up to 3 minutes for its first heartbeat (was 1 minute), then, if none came,
+  tests from that server why: main server unreachable on its HTTP port (firewall, wrong IP or port of the main
+  server), engine not running (with its last log lines), or reachable but late (it turns online by itself).
+
 ## 1.6.16
 
 ### Added

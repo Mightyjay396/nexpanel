@@ -1647,9 +1647,16 @@ logs_where(Kind, Qs, Scope) ->
                               "(x.username ILIKE ? OR x.ip ILIKE ? OR x.url ILIKE ? OR x.ua ILIKE ? OR x.message ILIKE ?)",
                               [{<<"reason">>, "x.reason = ?"}, {<<"kind">>, "x.kind = ?"}, {<<"line_id">>, "x.line_id = ?::text::bigint"},
                                {<<"server_id">>, "x.server_id = ?::text::bigint"}, {<<"ip">>, "x.ip = ?"}]};
-            _ -> {"credit_ledger x JOIN users u ON u.id = x.reseller_id", "x.*, u.username AS reseller", "x.created_at",
-                  "(u.username ILIKE ? OR x.reason ILIKE ? OR x.delta::text ILIKE ?)",
-                  [{<<"reseller_id">>, "x.reseller_id = ?::text::bigint"}]}
+            <<"panel">> -> {"panel_log x", "x.*", "x.created_at", "(x.message ILIKE ? OR x.source ILIKE ?)",
+                            [{<<"level">>, "x.level = ?"}]};
+            %% credits like XC VM's Credit Logs: who spent or got them, on which line, by whom
+            _ -> {"credit_ledger x JOIN users u ON u.id = x.reseller_id LEFT JOIN lines l ON l.id = x.line_id LEFT JOIN users a ON a.id = x.actor_id",
+                  %% a reseller sees "Admin", not an administrator's username
+                  ["x.*, u.username AS reseller, l.username AS line_username, ",
+                   case Scope of none -> "a.username"; _ -> "CASE WHEN a.role = 'reseller' THEN a.username WHEN a.id IS NOT NULL THEN 'Admin' END" end, " AS actor"],
+                  "x.created_at",
+                  "(u.username ILIKE ? OR x.reason ILIKE ? OR x.delta::text ILIKE ? OR l.username ILIKE ?)",
+                  [{<<"reseller_id">>, "x.reseller_id = ?::text::bigint"}, {<<"spent">>, "(x.delta < 0) = (? = 'spent')"}]}
         end,
     Acc0 = case Scope of none -> {[], []}; {Sf, Sv} -> np_crud:add(Sf, Sv, {[], []}) end,
     Acc1 = case G(<<"q">>) of <<>> -> Acc0; _ -> np_crud:add(Search, Like, Acc0) end,

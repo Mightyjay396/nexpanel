@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { KeyRound, RefreshCw, Save, ShieldCheck } from "lucide-react";
+import { Globe, KeyRound, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../App";
-import { Button, Card, Confirm, CopyBtn, Field, PageHead, Textarea, cx, useToast } from "../ui";
+import { Button, Card, Confirm, CopyBtn, Field, Input, PageHead, Textarea, cx, useToast } from "../ui";
+import { CheckBadge } from "./Domains";
 import { PasswordCard } from "./Settings";
 import { AccountTabs } from "./RenewalCard";
 
@@ -14,6 +15,7 @@ export default function ResellerAccount() {
       <PageHead title="My account" sub={`Signed in as ${user.username}${user.group_name ? ` · ${user.group_name}` : ""}`} />
       <AccountTabs base="/reseller/renewal_card">
         <ApiKeyCard />
+        <DomainCard />
         <PasswordCard />
       </AccountTabs>
     </div>
@@ -81,6 +83,45 @@ function ApiKeyCard() {
       </div>
       <Confirm open={ask} danger busy={busy} title="Make a new API key?" onCancel={() => setAsk(false)} onConfirm={renew}
         message="Your current key stops working right away: put the new one in your website, shop or bot." />
+    </Card>
+  );
+}
+
+// My account > My domain: the reseller's own domain, written in the links and apps of his lines (same as Resellers > Edit)
+function DomainCard() {
+  const toast = useToast();
+  const [cur, setCur] = useState(null);
+  const [dns, setDns] = useState("");
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const put = (r) => { setCur(r); setDns(r.dns || ""); };
+  useEffect(() => { api("/reseller/dns").then(put).catch((e) => toast(e.message, "err")); }, [toast]);
+  if (!cur) return null;
+  const save = async () => {
+    setBusy(true);
+    try { put(await api("/reseller/dns", { method: "PUT", body: { dns } })); setRes(null); toast(dns ? "Domain saved: your lines' links now use it" : "Domain removed: your lines use the panel's address"); } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  const test = async () => {
+    setBusy(true);
+    try { setRes(await api("/reseller/dns/check", { method: "POST", body: { address: dns } })); } catch (e) { setRes(null); toast(e.message, "err"); }
+    setBusy(false);
+  };
+  return (
+    <Card className="p-5 space-y-4" data-testid="reseller-dns-card">
+      <div>
+        <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Globe className="w-4 h-4 text-blue-300" />My domain</h2>
+        <p className="text-xs text-slate-400 mt-1">Written in the links and apps of the lines you create (not of your sub-resellers). Point it to the server, or put it behind Cloudflare or a reverse proxy. Empty = the panel's address.</p>
+      </div>
+      <div className="flex gap-2">
+        <Input value={dns} onChange={(e) => { setDns(e.target.value); setRes(null); }} placeholder="tv.example.com or https://tv.example.com" data-testid="reseller-own-dns" />
+        <Button icon={Globe} loading={busy} disabled={!dns} onClick={test} data-testid="reseller-own-dns-test-btn">Test</Button>
+      </div>
+      {res && <div className="flex items-center gap-2 text-[11px] text-slate-400" data-testid="reseller-own-dns-result"><CheckBadge status={res.status} detail={res.detail} testid="reseller-own-dns-check" /><span className="truncate">{res.detail}</span></div>}
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[11px] text-slate-500 break-all">Links now: <span className="font-mono text-blue-300">{cur.public_url}</span></span>
+        <Button variant="primary" icon={Save} loading={busy} disabled={dns.trim() === (cur.dns || "")} onClick={save} data-testid="reseller-own-dns-save-btn">Save domain</Button>
+      </div>
     </Card>
   );
 }

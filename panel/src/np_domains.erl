@@ -1,5 +1,5 @@
 -module(np_domains).
--export([parse/1, host/1, base/3, default/0, lookup/1, list/1, links/1, server_list/2, save/4, recheck/2, check/1,
+-export([parse/1, host/1, base/3, default/0, lookup/1, changed/0, list/1, links/1, server_list/2, save/4, recheck/2, check/1,
          make_first/1, lb_urls/2, probe/1, cert/4]).
 
 %% Servers > Edit server > Domains, like XC VM's "Domains & IPs": an ordered list per server (main and load balancers) of

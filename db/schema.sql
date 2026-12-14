@@ -1532,3 +1532,13 @@ DELETE FROM settings WHERE key = 'vod_extra_categories';
 INSERT INTO settings(key, value) VALUES ('trusted_proxies', '""'), ('real_ip_header', '"auto"') ON CONFLICT (key) DO NOTHING;
 -- 1.6.16: every reconnect of a channel is a restart (Live streams > Restarts), not only "dropped after": the ones of the window
 UPDATE stream_log SET kind = 'restart' WHERE kind = '' AND created_at > now() - interval '7 days' AND message LIKE '%, reconnecting';
+-- 1.6.17: Logs > Panel errors (GitHub #19): the panel's own warnings and errors, kept 14 days
+CREATE TABLE IF NOT EXISTS panel_log (
+  id bigserial PRIMARY KEY,
+  level text NOT NULL DEFAULT 'error',
+  source text NOT NULL DEFAULT '',
+  message text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS panel_log_created_idx ON panel_log(created_at DESC);
+DELETE FROM panel_log WHERE created_at < now() - interval '14 days';

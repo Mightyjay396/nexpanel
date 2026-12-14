@@ -9,7 +9,7 @@ import { can } from "../perms";
 import { RefundBtn } from "./Support";
 import { Kpi } from "./Dashboard";
 import { LIST_STATUS, NO_BOXES, NoteBtn, ipField, ispFields, lineCols, m3uUrl } from "./Business";
-import { LogTable, activityCols, connCols, creditCols } from "./Logs";
+import { LogTable, activityCols, connCols, creditCols, creditFilters } from "./Logs";
 import { useBranchOwners } from "../Filters";
 import { TrialButton } from "./ResellerTrial";
 import { ExtendModal } from "../ExtendLine";
@@ -243,11 +243,12 @@ export function SubResellers() {
         createLabel="Add sub-reseller" defaults={{ enabled: true, group_id: groups[0]?.id ?? null }} toForm={(r) => ({ ...r, password: "" })}
         filters={[{ key: "enabled", label: "Any state", options: [{ value: "true", label: "Enabled" }, { value: "false", label: "Disabled" }] },
           { key: "group_id", label: "All groups", options: groups.map((g) => ({ value: g.id, label: g.name })) }, { key: "parent_id", label: "All owners", options: () => branch }]}
-        toBody={(f) => { const b = { username: f.username, password: f.password, email: f.email, group_id: f.group_id, enabled: f.enabled, notes: f.notes }; if (!b.password) delete b.password; return b; }}
+        toBody={(f) => { const b = { username: f.username, password: f.password, email: f.email, group_id: f.group_id, enabled: f.enabled, notes: f.notes, dns: f.dns || "" }; if (!b.password) delete b.password; return b; }}
         fields={[
           { key: "username", label: "Username", required: true, show: (v) => !v.id },
           { key: "password", label: "Password", type: "password", hint: "At least 6 characters. Leave empty to keep it when editing." },
           { key: "email", label: "Email" },
+          { key: "dns", label: "Their own domain", placeholder: "tv.example.com or https://tv.example.com", hint: "Written in the links of the lines they create. Empty = the panel's address." },
           { key: "group_id", label: "Group", type: "select", placeholder: "Choose a group…", options: groups.map((g) => ({ value: g.id, label: g.name })) },
           { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Can sign in" },
           { key: "notes", label: "Notes", type: "textarea" },
@@ -308,7 +309,7 @@ export function ResellerLogs() {
   useEffect(() => { api("/reseller/logs/meta").then(setMeta).catch(() => {}); }, []);
   const dates = { key: "dates", type: "dates" };
   const FILTERS = {
-    credits: [...(branch.length > 1 ? [{ key: "reseller_id", label: "All resellers", options: () => branch }] : []), dates],
+    credits: [...creditFilters(branch.length > 1 ? [{ key: "reseller_id", label: "All resellers", options: () => branch }] : []), dates],
     activity: [...(branch.length > 1 ? [{ key: "actor", label: "All resellers", options: () => (meta.actors || []).map((x) => ({ value: x, label: x })) }] : []),
       { key: "action", label: "All actions", options: () => (meta.actions || []).map((x) => ({ value: x, label: x })) }, dates],
     connections: [dates],

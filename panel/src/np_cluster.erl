@@ -1,5 +1,5 @@
 -module(np_cluster).
--export([card_call/3, card_error/1, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
+-export([lb_why/1, card_call/3, card_error/1, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
          install/4, join_new/1, join_http/2, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1, panel_port_ok/1,
          action/2, main_action/1, main_action_status/0]).
 
@@ -717,7 +717,7 @@ join_run(Id, P, N, Req0) ->
     Req = cowboy_req:stream_reply(200, #{<<"content-type">> => <<"text/plain; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Req0),
     cowboy_req:stream_body(["NexPanel: the main server installs ", N, " now...\n"], nofin, Req),
     case job(Id, fun() -> np_db:q("UPDATE servers SET install_log = '' WHERE id = $1", [Id]), install_run(Id, <<"root">>, undefined, P) end) of
-        ok -> status(Id, <<"installing">>), join_follow(Id, Req, 0, erlang:monotonic_time(second) + 240);
+        ok -> status(Id, <<"installing">>), join_follow(Id, Req, 0, erlang:monotonic_time(second) + 420);
         {error, M} -> cowboy_req:stream_body([M, "\n"], fin, Req)
     end,
     Req.
@@ -810,8 +810,8 @@ do_install(Id, User, Pass, SshPort) ->
                     {0, Out} ->
                         binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso log(Id, ["Firewall: port ", integer_to_binary(Port), " opened"]),
                         (Role =:= <<"lb">> orelse Role =:= <<"proxy">>) andalso link_activate(Id, link_prepare(Id, Conn)),
-                        log(Id, "Service started. Waiting for the first heartbeat..."),
-                        wait_online(Id, 30);
+                        log(Id, "Service started. Waiting for the first heartbeat (up to 3 minutes)..."),
+                        wait_online(Id, Conn, 90);
                     {St, Out} ->
                         Msg = case Out of
                                   <<"NOT_ROOT", _/binary>> -> <<"The SSH user must be root">>;
@@ -831,14 +831,49 @@ do_install(Id, User, Pass, SshPort) ->
             end
     end.
 
-wait_online(Id, 0) ->
-    log(Id, "No heartbeat received. Check that the server can reach the main server and that its port is open."),
+%% up to 3 minutes: the engine sends its first heartbeat after its interval, once its link to the main server is up
+%% (a late heartbeat still turns the server online by itself, np_lines)
+wait_online(Id, Conn, 0) ->
+    log(Id, ["No heartbeat received after 3 minutes. ", lb_diagnose(Conn)]),
     status(Id, <<"offline">>);
-wait_online(Id, N) ->
+wait_online(Id, Conn, N) ->
     case node_stats(Id) of
-        undefined -> timer:sleep(2000), wait_online(Id, N - 1);
+        undefined -> timer:sleep(2000), wait_online(Id, Conn, N - 1);
         _ -> log(Id, "Server is online."), status(Id, <<"online">>)
     end.
+
+%% why a new server stays silent, tested from that server itself over the install's SSH session
+lb_diagnose(Conn) ->
+    Cmd = "U=$(sed -n 's/^NP_PANEL_URL=//p' /etc/nexlb.env); echo \"URL=$U\"; "
+          "echo \"CODE=$(curl -s -o /dev/null -m 8 -w '%{http_code}' \"$U/api/info\" 2>/dev/null)\"; "
+          "echo \"ACTIVE=$(systemctl is-active nexlb-stream 2>/dev/null)\"; "
+          "echo LOG; journalctl -u nexlb-stream -n 4 --no-pager -o cat 2>/dev/null | cut -c1-200",
+    try run(Conn, Cmd, 30000) of
+        {_, Out} -> lb_why(Out)
+    catch _:_ -> <<"Check that the server can reach the main server on its HTTP port and that its own ports are open.">>
+    end.
+
+lb_why(Out) ->
+    Get = fun(K) ->
+              case re:run(Out, ["^", K, "=(.*)$"], [multiline, {capture, all_but_first, binary}]) of
+                  {match, [V]} -> string:trim(V);
+                  _ -> <<>>
+              end
+          end,
+    Url = Get("URL"), Code = Get("CODE"), Active = Get("ACTIVE"),
+    Log = case binary:split(Out, <<"LOG\n">>) of [_, L] -> string:trim(L); _ -> <<>> end,
+    Why = if
+              Active =/= <<"active">> ->
+                  ["The engine is not running on this server (", Active, "): see its log below, then Reinstall."];
+              Code =:= <<"000">>; Code =:= <<>> ->
+                  ["This server cannot reach the main server at ", Url, ": allow this server on that port in the main server's "
+                   "firewall / provider security group, or fix the main server's IP and HTTP port in Servers > Edit server "
+                   "(Main server), then Reinstall."];
+              true ->
+                  ["This server reaches the main server at ", Url, " (HTTP ", Code, ") but the engine has not reported yet: "
+                   "it turns online by itself if it does in the next minutes, otherwise see its log below."]
+          end,
+    iolist_to_binary([Why, case Log of <<>> -> []; _ -> ["\nEngine log:\n", Log] end]).
 
 update(Id) -> job(Id, fun() -> do_update(Id) end).
 

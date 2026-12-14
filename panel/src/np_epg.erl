@@ -220,6 +220,8 @@ cleanup() ->
             np_db:q("DELETE FROM connection_log WHERE ended_at < now() - make_interval(days => $1)", [D(<<"keep_connections_days">>, 30)]),
             %% 0: client logs off, none kept
             np_db:q("DELETE FROM client_logs WHERE last_at < now() - make_interval(days => $1)", [max(0, np_util:si(<<"keep_client_logs_days">>, 30))]),
+            %% Logs > Panel errors: 14 days
+            np_db:q("DELETE FROM panel_log WHERE created_at < now() - interval '14 days'", []),
             np_db:q("DELETE FROM epg_programmes p USING epg_sources s WHERE s.id = p.source_id AND s.days_keep > 0 "
                     "AND p.stop_at < now() - make_interval(days => s.days_keep)", []),
             ok

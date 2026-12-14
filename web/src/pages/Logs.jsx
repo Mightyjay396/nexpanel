@@ -34,7 +34,11 @@ export const creditCols = (showReseller, linked = true) => [
   { key: "delta", label: "Change", render: (r) => <span className={cx("font-mono font-semibold", Number(r.delta) >= 0 ? "text-emerald-300" : "text-rose-300")}>{Number(r.delta) >= 0 ? "+" : ""}{fmt.credits(r.delta)}</span> },
   { key: "balance_after", label: "Balance", render: (r) => <span className="font-mono">{fmt.credits(r.balance_after)}</span> },
   { key: "reason", label: "Reason", render: (r) => <span className="text-slate-300">{r.reason}</span> },
+  { key: "line_username", label: "Line", render: (r) => r.line_id ? <Go to={linked ? `/lines?open=${r.line_id}` : null} testid={`ledger-line-${r.id}`} className="font-mono text-blue-300">{r.line_username || `#${r.line_id}`}</Go> : <span className="text-slate-600">—</span> },
+  { key: "actor", label: "By", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.actor || "system"}</span> },
 ];
+const SPENT = [{ value: "spent", label: "Spent" }, { value: "added", label: "Added" }];
+export const creditFilters = (extra = []) => [...extra, { key: "spent", label: "Spent and added", options: SPENT }];
 
 export const connCols = (linked) => [
     { key: "ended_at", label: "Ended", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.ended_at)}</span> },
@@ -86,6 +90,12 @@ const TABS = {
   connections: ["Connection history", connCols(true)],
   clients: ["Client logs", clientCols],
   credits: ["Credit ledger", creditCols(true)],
+  panel: ["Panel errors", [
+    { key: "created_at", label: "Time", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.created_at)}</span> },
+    { key: "level", label: "Level", render: (r) => <span className={cx("text-[11px] font-mono uppercase", r.level === "warning" ? "text-amber-300" : "text-rose-300")}>{r.level}</span> },
+    { key: "source", label: "Where", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.source || "—"}</span> },
+    { key: "message", label: "Message", className: "max-w-[700px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-300" title={r.message} data-testid={`panel-log-msg-${r.id}`}>{r.message}</span> },
+  ]],
 };
 
 // one log with XUI filters (dates, user, line, channel, server, action…), search and "Show N entries"
@@ -158,11 +168,12 @@ export default function Logs() {
     connections: [lineF, streamF, serverF, dates],
     clients: [{ key: "reason", label: "All reasons", options: Object.entries(REASONS).map(([value, label]) => ({ value, label })) },
       { key: "kind", label: "All requests", options: KINDS }, lineF, serverF, dates],
-    credits: [{ key: "reseller_id", label: "All resellers", options: (l) => (l.resellers || []).map((r) => ({ value: r.id, label: r.name })) }, dates],
+    credits: [...creditFilters([{ key: "reseller_id", label: "All resellers", options: (l) => (l.resellers || []).map((r) => ({ value: r.id, label: r.name })) }]), dates],
+    panel: [{ key: "level", label: "All levels", options: [{ value: "error", label: "error" }, { value: "warning", label: "warning" }, { value: "critical", label: "critical" }] }, dates],
   };
   return (
     <div className="space-y-4 rise" data-testid="logs-page">
-      <PageHead title="Logs" sub="Everything admins and resellers do, stream incidents, refused connections and credit movements" />
+      <PageHead title="Logs" sub="Everything admins and resellers do, stream incidents, refused connections, credit movements and the panel's own errors" />
       <Card>
         <div className="flex flex-wrap items-center gap-2 p-3 border-b border-white/10">
           {Object.entries(TABS).map(([k, [l]]) => (

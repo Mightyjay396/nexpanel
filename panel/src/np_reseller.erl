@@ -61,6 +61,30 @@ dns_base(D0) ->
         _ -> D
     end.
 
+own_dns(U) ->
+    case np_db:val("SELECT dns FROM users WHERE id = $1", [uid(U)]) of D when is_binary(D) -> D; _ -> <<>> end.
+
+-define(BAD_DNS, <<"Enter a domain or IP, e.g. tv.example.com or https://tv.example.com">>).
+
+%% a reseller's own domain, like XC VM's Reseller DNS (set by the reseller, by the one above him, or by an admin):
+%% {ok, ""} = the panel's address; several resellers may share one domain (a sub-reseller often uses his parent's)
+dns_in(B) ->
+    case maps:get(<<"dns">>, B, <<>>) of
+        null -> {ok, <<>>};
+        V when is_binary(V) ->
+            case string:trim(string:trim(V), trailing, "/") of
+                <<>> -> {ok, <<>>};
+                D -> np_domains:parse(D)
+            end;
+        _ -> error
+    end.
+
+save_dns(U, D, R) ->
+    np_db:q("UPDATE users SET dns = $2 WHERE id = $1", [uid(U), D]),
+    np_domains:changed(),
+    np_log:act(U, np_util:ip(R), <<"update">>, <<"resellers">>, uid(U), #{<<"dns">> => D}),
+    np_util:ok(R, #{<<"dns">> => D, <<"public_url">> => own_base(U, R)}).
+
 branch(U) -> [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM np_tree($1)", [uid(U)])].
 
 handle(<<"GET">>, [<<"me">>], Req, U) ->
@@ -92,6 +116,21 @@ handle(<<"POST">>, [<<"api_key">>, <<"new">>], Req, U) -> np_util:ok(Req, np_api
 handle(<<"PUT">>, [<<"api_key">>], Req, U) ->
     {B, R} = np_util:body(Req),
     case np_apikeys:own_ips(U, B, np_util:ip(R)) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
+%% My account > My domain: the reseller sets his own domain (Resellers > Edit > Their own domain), written in his lines' links
+handle(<<"GET">>, [<<"dns">>], Req, U) ->
+    np_util:ok(Req, #{<<"dns">> => own_dns(U), <<"public_url">> => own_base(U, Req)});
+handle(<<"PUT">>, [<<"dns">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case dns_in(B) of
+        {ok, D} -> save_dns(U, D, R);
+        error -> np_util:err(R, 400, ?BAD_DNS)
+    end;
+handle(<<"POST">>, [<<"dns">>, <<"check">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    case np_domains:parse(maps:get(<<"address">>, B, <<>>)) of
+        {ok, A} -> np_util:ok(R, np_domains:check(A));
+        error -> np_util:err(R, 400, ?BAD_DNS)
+    end;
 handle(<<"GET">>, [<<"packages">>], Req, U) ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(p ORDER BY p.is_trial DESC, p.credit_cost), '[]') FROM "
                          "(SELECT id, name, is_trial, duration_days, trial_hours, max_connections, allowed_formats, default_bouquet_ids, forced_country, "
@@ -227,7 +266,7 @@ handle(<<"GET">>, [<<"groups">>], Req, U) ->
     np_util:ok(Req, J);
 handle(<<"GET">>, [<<"subresellers">>], Req, U) ->
     {ok, J} = np_db:json(
-        "SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (SELECT u.id, u.username, u.email, u.notes, u.enabled, u.credits::float8 AS credits, "
+        "SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (SELECT u.id, u.username, u.email, u.notes, u.dns, u.enabled, u.credits::float8 AS credits, "
         "u.group_id, g.name AS group_name, u.parent_id, p.username AS parent_name, u.last_login, u.created_at, "
         "(SELECT count(*) FROM lines WHERE owner_id = u.id) AS line_count, "
         "(SELECT count(*) FROM lines WHERE owner_id = u.id AND enabled AND (expires_at IS NULL OR expires_at > now())) AS active_lines "
@@ -248,6 +287,7 @@ handle(<<"POST">>, [<<"subresellers">>], Req, U) ->
             G = grp(U),
             case np_db:tx(fun(C) -> create_sub(C, U, G, B) end) of
                 {ok, Id} ->
+                    np_domains:changed(),
                     np_log:act(U, np_util:ip(R), <<"create">>, <<"subresellers">>, Id, #{<<"username">> => maps:get(<<"username">>, B, <<>>)}),
                     np_util:ok(R, #{<<"id">> => Id});
                 E -> np_api:db_error(R, E)
@@ -316,8 +356,11 @@ handle(_, _, Req, _) -> np_util:err(Req, 404, <<"Not found">>).
 below(U, I) -> is_integer(I) andalso I =/= uid(U) andalso np_db:val("SELECT count(*) FROM np_tree($1) WHERE id = $2", [uid(U), I]) =:= 1.
 
 update_sub(R, U, I, B, Pw) ->
-    Set = maps:with([<<"email">>, <<"notes">>, <<"enabled">>, <<"group_id">>], B),
+    Set0 = maps:with([<<"email">>, <<"notes">>, <<"enabled">>, <<"group_id">>], B),
+    Dns = case maps:is_key(<<"dns">>, B) of true -> dns_in(B); false -> keep end,
+    Set = case Dns of {ok, D} -> Set0#{<<"dns">> => D}; _ -> Set0 end,
     case Pw of
+        _ when Dns =:= error -> np_util:err(R, 400, ?BAD_DNS);
         P when is_binary(P), P =/= <<>>, byte_size(P) < 6 -> np_util:err(R, 400, <<"The password needs at least 6 characters">>);
         _ ->
             Extra = case Pw of P2 when is_binary(P2), P2 =/= <<>> -> [password_hash]; _ -> [] end,
@@ -325,6 +368,7 @@ update_sub(R, U, I, B, Pw) ->
             case np_crud:update(np_crud:spec(<<"resellers">>), I, B2, [], Extra) of
                 {ok, J} ->
                     _ = Extra =/= [] andalso np_auth:drop_sessions(I, R) =:= ok,
+                    _ = Dns =/= keep andalso np_domains:changed() =:= ok,
                     np_log:act(U, np_util:ip(R), <<"update">>, <<"subresellers">>, I, maps:without([<<"password">>], B)),
                     np_util:ok(R, J);
                 E -> np_api:db_error(R, E)
@@ -338,8 +382,9 @@ create_sub(C, U, G, B) ->
     is_binary(Name) andalso byte_size(Name) >= 4 orelse biz(<<"The username needs at least 4 characters">>),
     is_binary(Pw) andalso byte_size(Pw) >= 6 orelse biz(<<"The password needs at least 6 characters">>),
     lists:member(Gid, maps:get(<<"subgroup_ids">>, G)) orelse biz(<<"Choose one of the groups you can give">>),
-    {ok, 1, _, [{Id}]} = np_db:cq(C, "INSERT INTO users(username, password_hash, role, group_id, parent_id, email, notes, api_key) VALUES ($1, $2, 'reseller', $3, $4, $5, $6, $7) RETURNING id",
-                                  [Name, np_util:hash_pw(Pw), Gid, uid(U), maps:get(<<"email">>, B, <<>>), maps:get(<<"notes">>, B, <<>>), np_apikeys:new_key()]),
+    Dns = case dns_in(B) of {ok, D} -> D; error -> biz(?BAD_DNS) end,
+    {ok, 1, _, [{Id}]} = np_db:cq(C, "INSERT INTO users(username, password_hash, role, group_id, parent_id, email, notes, api_key, dns) VALUES ($1, $2, 'reseller', $3, $4, $5, $6, $7, $8) RETURNING id",
+                                  [Name, np_util:hash_pw(Pw), Gid, uid(U), maps:get(<<"email">>, B, <<>>), maps:get(<<"notes">>, B, <<>>), np_apikeys:new_key(), Dns]),
     Price = float(maps:get(<<"subreseller_price">>, G)),
     _ = Price > 0 andalso is_tuple(np_db:cq(C, "SELECT np_credit($1, $2::numeric, $3, $1, NULL)", [uid(U), -Price, <<"New sub-reseller ", Name/binary>>])),
     {ok, Id}.
