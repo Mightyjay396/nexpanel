@@ -3,6 +3,15 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.18
+
+### Changed
+- **Busy ports at install**: when the HTTP or HTTPS port is already used on the server (XC_VM, nginx, apache...),
+  the installer no longer stops: it uses the first free port from 25461 (HTTP) / 25463 (HTTPS), says so, and shows
+  the ports at the end. Same when adding or reinstalling a load balancer or a proxy: the ports used are saved in
+  Servers and written in the install log. Change them later in **Servers > Edit server**. A reinstall over a running
+  engine keeps its ports.
+
 ## 1.6.17
 
 ### Added

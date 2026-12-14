@@ -5,8 +5,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.sh | sudo bash -s -- --http-port 8080
 #
 # Options:
-#   --http-port N      HTTP port for viewers, apps and the panel (default 80)
-#   --https-port N     HTTPS port, used once an SSL certificate is installed (default 443)
+#   --http-port N      HTTP port for viewers, apps and the panel (default 80; if it is already used, the first free one from 25461)
+#   --https-port N     HTTPS port, used once an SSL certificate is installed (default 443; if used, the first free one from 25463)
 #   --admin-user NAME  first administrator (default admin; a random password is printed at the end)
 #   --version vX.Y.Z   release to install (default: latest)
 #   --file PATH        install from a downloaded nexpanel-linux-amd64.tar.gz instead of GitHub
@@ -97,16 +97,25 @@ fi
 
 port_ok() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 port_busy() { ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; }
+# free for NexPanel: not listened on, not one of its own internal ports, not the other port chosen ($2)
+port_free() { ! port_busy "$1" && [ "$1" != "${2:-}" ] && case "$1" in 5432|6390|25500|25501|25599) false ;; *) true ;; esac; }
+# the wanted port, or when it is taken the first free one from $2 up (changed later in Servers > Edit server)
+pick_port() {
+  local p=$1
+  port_free "$p" "${3:-}" && { echo "$p"; return; }
+  p=$2
+  until port_free "$p" "${3:-}"; do p=$((p + 1)); [ "$p" -le 65535 ] || die "no free port found for NexPanel"; done
+  echo "$p"
+}
 if [ "$MODE" = install ]; then
   [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.-]{3,32}$ ]] || die "--admin-user: 3 to 32 letters, digits, . _ -"
-  for p in "$HTTP_PORT" "$HTTPS_PORT"; do
-    port_ok "$p" || die "invalid port: $p"
-    case "$p" in 5432|6390|25500|25501) die "port $p is used by NexPanel itself, pick another one" ;; esac
-    if port_busy "$p"; then
-      die "port $p is already used on this server (XC_VM, nginx, apache...). Free it or choose another port, e.g. --http-port 25461 --https-port 25463"
-    fi
-  done
-  [ "$HTTP_PORT" != "$HTTPS_PORT" ] || die "the HTTP and HTTPS ports must be different"
+  for p in "$HTTP_PORT" "$HTTPS_PORT"; do port_ok "$p" || die "invalid port: $p"; done
+  WANT_HTTP=$HTTP_PORT WANT_HTTPS=$HTTPS_PORT
+  HTTP_PORT=$(pick_port "$WANT_HTTP" 25461)
+  HTTPS_PORT=$(pick_port "$WANT_HTTPS" 25463 "$HTTP_PORT")
+  port_ok "$HTTP_PORT" && port_ok "$HTTPS_PORT" || die "no free port found for NexPanel"
+  [ "$HTTP_PORT" = "$WANT_HTTP" ] || warn "port $WANT_HTTP is already used on this server (XC_VM, nginx, apache...): NexPanel uses port $HTTP_PORT for HTTP instead (change it later in Servers > Edit server)"
+  [ "$HTTPS_PORT" = "$WANT_HTTPS" ] || warn "port $WANT_HTTPS is already used on this server: NexPanel uses port $HTTPS_PORT for HTTPS instead (change it later in Servers > Edit server)"
   if [ "$YES" = 0 ] && [ -t 0 ]; then
     printf 'Install NexPanel (HTTP port %s, HTTPS port %s, admin "%s")? [Y/n] ' "$HTTP_PORT" "$HTTPS_PORT" "$ADMIN_USER"
     read -r a; case "$a" in n|N|no|NO) DIED=1; exit 1 ;; esac

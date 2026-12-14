@@ -4,6 +4,8 @@
 
 **Servers > Add server**: IP, ports, root SSH password (used once). The panel connects over SSH, uploads the engine,
 writes `/etc/nexlb.env` and the `nexlb-stream` service, adds its own SSH key and waits for the first heartbeat.
+If the HTTP or HTTPS port chosen is already used on that server (XC_VM, nginx...), the first free one from 25461 /
+25463 is used instead and saved in Servers (the install log says so); change it later in **Edit server**.
 
 **One-line command (1.2.183+)**, for VMs whose root password login is off (most cloud images) or when you only have a
 sudo user: **Servers > Add load balancer > One-line command** (or **Reinstall** on an existing server). The panel shows

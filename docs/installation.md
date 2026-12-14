@@ -4,7 +4,8 @@
 
 - Ubuntu 22.04 or 24.04, x86_64, systemd, root access.
 - 2 CPU / 4 GB RAM minimum for a small panel; more for many channels (the engine adapts its memory limit to the server).
-- Ports 80 and 443 free, or choose others with `--http-port` / `--https-port`.
+- Ports 80 and 443 free, or choose others with `--http-port` / `--https-port`. A port already used on the server
+  (XC_VM, nginx...) is replaced by the first free one from 25461 (HTTP) / 25463 (HTTPS), shown at the end.
 
 ## Install
 
@@ -16,8 +17,8 @@ Options (after `bash -s --`):
 
 | Option | Default | |
 |---|---|---|
-| `--http-port N` | 80 | HTTP port for viewers, apps and the panel |
-| `--https-port N` | 443 | HTTPS port, used once a certificate is installed (Servers > SSL) |
+| `--http-port N` | 80 | HTTP port for viewers, apps and the panel (if used: the first free one from 25461) |
+| `--https-port N` | 443 | HTTPS port, used once a certificate is installed (Servers > SSL) (if used: the first free one from 25463) |
 | `--admin-user NAME` | admin | first administrator; a random password is printed at the end |
 | `--version vX.Y.Z` | latest | release to install |
 | `--file PATH` | | install from a downloaded `nexpanel-linux-amd64.tar.gz` (offline) |

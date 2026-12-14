@@ -91,7 +91,8 @@ The installer downloads the ready-made files of the latest release (no compiling
 PostgreSQL 17, Valkey, the panel and the streaming engine as systemd services, and prints the panel address
 with a random admin password.
 
-Other ports (for example when XC_VM / nginx already uses 80):
+A port already used on the server (XC_VM, nginx...) is replaced by the first free one from 25461 / 25463. To choose
+the ports yourself:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.sh | sudo bash -s -- --http-port 25461 --https-port 25463

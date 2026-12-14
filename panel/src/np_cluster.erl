@@ -1,5 +1,5 @@
 -module(np_cluster).
--export([lb_why/1, card_call/3, card_error/1, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
+-export([lb_why/1, ports_sh/2, lb_ports/4, card_call/3, card_error/1, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
          install/4, join_new/1, join_http/2, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1, panel_port_ok/1,
          action/2, main_action/1, main_action_status/0]).
 
@@ -622,15 +622,41 @@ guard_unit() ->
         "[ -f $GU ] || return 0; systemctl enable nexlb-sshguard >/dev/null 2>&1 || true; "
         "if [ $C = 1 ] || ! systemctl is-active -q nexlb-sshguard; then systemctl restart nexlb-sshguard || true; fi; }; ").
 
+%% a port already used on the new server (XC_VM, nginx...) is replaced by the first free one from 25461 / 25463 up; the
+%% script prints the ports used ("PORTS http https"), kept in Servers (lb_ports/4) and editable there. A reinstall over a
+%% running engine keeps its ports.
+ports_sh(Port, Tls) ->
+    ["H=", integer_to_binary(Port), "; S=", integer_to_binary(Tls), "\n",
+     "np_free() { ! ss -Hltn \"sport = :$1\" 2>/dev/null | grep -q . && [ \"$1\" != \"$2\" ] && [ \"$1\" != ", lb_ctrl_port(), " ]; }\n",
+     "np_pick() { p=$1; np_free $p $3 && { echo $p; return; }; p=$2; until np_free $p $3 || [ $p -ge 65535 ]; do p=$((p + 1)); done; echo $p; }\n",
+     "if ! systemctl is-active -q nexlb-stream 2>/dev/null; then H=$(np_pick $H 25461 x); S=$(np_pick $S 25463 $H); "
+     "sed -i \"s/^NP_EDGE_PORT=.*/NP_EDGE_PORT=$H/; s/^NP_TLS_PORT=.*/NP_TLS_PORT=$S/\" /tmp/np_nexlb.env; fi\n",
+     "echo \"PORTS $H $S\"\n"].
+
+%% the ports the install script used: a busy one replaced by a free one is saved in Servers and told in the install log
+lb_ports(Id, Port, Tls, Out) ->
+    case re:run(Out, "^PORTS ([0-9]+) ([0-9]+)$", [multiline, {capture, all_but_first, binary}]) of
+        {match, [H0, S0]} ->
+            {H, S} = {binary_to_integer(H0), binary_to_integer(S0)},
+            [log(Id, ["Port ", integer_to_binary(Old), " is already used on this server (another web server or XC_VM?): NexPanel uses port ",
+                      integer_to_binary(New), " for ", What, " instead (change it in Servers > Edit server)"])
+             || {Old, New, What} <- [{Port, H, "HTTP"}, {Tls, S, "HTTPS"}], Old =/= New],
+            case {H, S} =:= {Port, Tls} of
+                true -> ok;
+                false -> np_db:q("UPDATE servers SET http_port = $2, https_port = $3 WHERE id = $1", [Id, H, S]), invalidate()
+            end,
+            {H, S};
+        _ -> {Port, Tls}
+    end.
+
 script(Port, Tls, Tmp, Sum) ->
     Pub = pubkey(),
-    P = integer_to_binary(Port),
     iolist_to_binary([
         "set -e\n",
         "echo '", Sum, "  ", Tmp, "' | sha256sum -c --status || { rm -f ", Tmp, "; echo 'BAD_UPLOAD'; exit 6; }\n",
         "[ \"$(id -u)\" = 0 ] || { echo 'NOT_ROOT'; exit 3; }\n",
         "command -v systemctl >/dev/null || { echo 'NO_SYSTEMD'; exit 4; }\n",
-        "if ! systemctl is-active -q nexlb-stream 2>/dev/null && ss -Hltn \"sport = :", P, "\" 2>/dev/null | grep -q .; then echo 'PORT_BUSY'; exit 5; fi\n",
+        ports_sh(Port, Tls),
         "id nexlb >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /opt/nexlb nexlb\n",
         "mkdir -p /opt/nexlb/bin\n",
         "install -d -m 750 -o nexlb -g nexlb /var/lib/nexlb /var/lib/nexlb/archive /var/lib/nexlb/tls\n",
@@ -644,7 +670,7 @@ script(Port, Tls, Tmp, Sum) ->
         "sysctl -p /etc/sysctl.d/90-nexlb.conf >/dev/null 2>&1 || true\n",
         "mkdir -p /root/.ssh && chmod 700 /root/.ssh && touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys\n",
         "grep -qF '", Pub, "' /root/.ssh/authorized_keys || echo '", Pub, "' >> /root/.ssh/authorized_keys\n",
-        "if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow ", P, "/tcp >/dev/null; ufw allow ", integer_to_binary(Tls), "/tcp >/dev/null; echo UFW_OPENED; fi\n",
+        "if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow $H/tcp >/dev/null; ufw allow $S/tcp >/dev/null; echo UFW_OPENED; fi\n",
         "systemctl daemon-reload\nsystemctl enable nexlb-stream >/dev/null 2>&1\nsystemctl restart nexlb-stream\nsleep 2\n",
         ?GUARD_FN, "\nnp_guard\n",
         "systemctl is-active nexlb-stream\n"]).
@@ -808,7 +834,8 @@ do_install(Id, User, Pass, SshPort) ->
                 log(Id, "Installing service, tuning network and adding the panel key..."),
                 case run(Conn, binary_to_list(script(Port, Tls, Tmp, Sum)), 120000) of
                     {0, Out} ->
-                        binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso log(Id, ["Firewall: port ", integer_to_binary(Port), " opened"]),
+                        {H, S} = lb_ports(Id, Port, Tls, Out),
+                        binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso log(Id, ["Firewall: ports ", integer_to_binary(H), " and ", integer_to_binary(S), " opened"]),
                         (Role =:= <<"lb">> orelse Role =:= <<"proxy">>) andalso link_activate(Id, link_prepare(Id, Conn)),
                         log(Id, "Service started. Waiting for the first heartbeat (up to 3 minutes)..."),
                         wait_online(Id, Conn, 90);
@@ -816,7 +843,6 @@ do_install(Id, User, Pass, SshPort) ->
                         Msg = case Out of
                                   <<"NOT_ROOT", _/binary>> -> <<"The SSH user must be root">>;
                                   <<"NO_SYSTEMD", _/binary>> -> <<"systemd is required">>;
-                                  <<"PORT_BUSY", _/binary>> -> <<"Port ", (integer_to_binary(Port))/binary, " is already used on this server (another web server or XC_VM?). Pick another HTTP port and reinstall.">>;
                                   <<"BAD_UPLOAD", _/binary>> -> <<"The streaming engine arrived damaged (checksum mismatch): nothing was installed, try again">>;
                                   _ -> string:trim(Out)
                               end,
