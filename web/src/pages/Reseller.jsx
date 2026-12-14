@@ -23,8 +23,8 @@ export const resellerLineFields = (user, pk) => {
     ...(can(user, "change_usernames") ? [{ key: "username", label: "Username", placeholder: "Leave empty to generate" }] : []),
     ...(can(user, "change_passwords") ? [{ key: "password", label: "Password", placeholder: "Leave empty to generate" }] : []),
     ...(lock ? [ipField, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }, ...ispFields] : []),
-    ...(can(user, "edit_bouquets") ? [{ key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set) => (
-      <BouquetOrder options={pk.find((p) => p.id === v.package_id)?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="line-bouquets" />) }] : []),
+    ...(can(user, "edit_bouquets") ? [{ key: "bouquet_ids", label: "Bouquets (in order)", hint: "Keep only what the customer needs, in the order they will see it", type: "custom", render: (v, set) => (
+      <LineBouquets id={v.id} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} />) }] : []),
     ...(user.can_set_forced_country ? [{ key: "forced_country", label: "Forced country", hint: "Viewers from another country are refused. Off = any country.", type: "custom", render: (v, set) => {
       const pc = pk.find((p) => p.id === v.package_id)?.forced_country;
       return pc ? <div className="text-sm text-slate-300" data-testid="line-country-package">{countryName(pc)} ({pc}) · set by its package</div>
@@ -34,6 +34,13 @@ export const resellerLineFields = (user, pk) => {
     { key: "notes", label: "Notes", type: "textarea" },
   ];
 };
+// a line's bouquets to choose from, given by the panel: its package's, else the line's own (like XC VM)
+function LineBouquets({ id, value, onChange }) {
+  const [opts, setOpts] = useState(null);
+  useEffect(() => { if (id) api(`/reseller/lines/${id}/bouquets`).then(setOpts).catch(() => setOpts([])); }, [id]);
+  if (!opts) return <p className="text-xs text-slate-500" data-testid="line-bouquets-loading">Loading the bouquets…</p>;
+  return <BouquetOrder options={opts} value={value} onChange={onChange} testid="line-bouquets" />;
+}
 export const resellerLineBody = (user, fields) => (f) => ({ ...Object.fromEntries(fields.map((x) => [x.key, f[x.key]])), ...(can(user, "line_restrictions") ? { isp_asn: f.isp_asn ?? null } : {}) });
 
 export function usePackages(on = true) {

@@ -3,6 +3,15 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.19
+
+### Fixed
+- **Resellers choose the bouquets of their lines, like XC VM** (group permission "Choose bouquets per line"): the
+  choices now come from the panel for each line, so a reseller or a sub-reseller can also change the bouquets of a line
+  whose package is not in his group (a line the admin put in his account, a sub-reseller's line) and of a line without a
+  package (its own bouquets), also on a MAG / Enigma2 box. Bouquets a line already has outside its package stay choosable
+  instead of being dropped by a save.
+
 ## 1.6.18
 
 ### Changed

@@ -166,6 +166,11 @@ handle(<<"PUT">>, [<<"devices">>, Id], Req, U) ->
     {B, R} = np_util:body(Req), res(R, np_devices:update(U, np_util:int(Id), B));
 handle(<<"DELETE">>, [<<"devices">>, Id], Req, U) -> res(Req, np_devices:delete(U, np_util:int(Id)));
 handle(<<"GET">>, [<<"lines">>, Id, <<"refund">>], Req, U) -> res(Req, np_refund:quote(np_util:int(Id), uid(U)));
+handle(<<"GET">>, [<<"lines">>, Id, <<"bouquets">>], Req, U) ->
+    case can(U, <<"edit_bouquets">>) of
+        true -> np_util:ok(Req, line_bouquets(U, np_util:int(Id)));
+        false -> no(Req)
+    end;
 handle(<<"POST">>, [<<"lines">>, Id, <<"refund">>], Req, U) ->
     case can(U, <<"delete_lines">>) of
         true -> res(Req, np_refund:refund(np_util:int(Id), uid(U), uid(U)));
@@ -418,7 +423,7 @@ pick_bouquets(U, B, PkgBq) -> pick_bouquets(U, B, PkgBq, []).
 pick_bouquets(U, B, PkgBq, Def) ->
     case can(U, <<"edit_bouquets">>) andalso maps:get(<<"bouquet_ids">>, B, undefined) of
         L when is_list(L) ->
-            case [X || X <- [np_util:int(Y, 0) || Y <- L], lists:member(X, PkgBq)] of [] -> biz(<<"Keep at least one bouquet">>); Sel -> Sel end;
+            case lists:uniq([X || X <- [np_util:int(Y, 0) || Y <- L], lists:member(X, PkgBq)]) of [] -> biz(<<"Keep at least one bouquet">>); Sel -> Sel end;
         _ -> case [X || X <- Def, lists:member(X, PkgBq)] of [] -> PkgBq; S -> S end
     end.
 
@@ -489,13 +494,19 @@ line_changes(U, G, Id, B0) ->
          end,
     case can(U, <<"edit_bouquets">>) andalso maps:get(<<"bouquet_ids">>, B0, undefined) of
         L when is_list(L) ->
-            PkgBq = case np_db:val("SELECT p.bouquet_ids FROM lines l JOIN packages p ON p.id = l.package_id WHERE l.id = $1", [Id]) of
-                        X when is_list(X) -> X;
-                        _ -> biz(<<"This line has no package: ask the administrator to change its bouquets">>)
-                    end,
-            B1#{<<"bouquet_ids">> => pick_bouquets(U, B0, PkgBq)};
+            case [I || #{<<"id">> := I} <- line_bouquets(U, Id)] of
+                [] -> B1;
+                Choice -> B1#{<<"bouquet_ids">> => pick_bouquets(U, B0, Choice)}
+            end;
         _ -> B1
     end.
+
+%% the bouquets a reseller may choose on a line of his branch, like XC VM: its package's (in the package's order), else
+%% the line's own; bouquets the line already has outside its package stay choosable (never dropped by a save)
+line_bouquets(U, Id) ->
+    np_db:rows("SELECT b.id, b.name FROM lines l LEFT JOIN packages p ON p.id = l.package_id "
+               "CROSS JOIN LATERAL unnest(coalesce(p.bouquet_ids, '{}') || l.bouquet_ids) WITH ORDINALITY x(id, n) JOIN bouquets b ON b.id = x.id "
+               "WHERE l.id = $1 AND l.owner_id IN (SELECT id FROM np_tree($2)) GROUP BY b.id, b.name ORDER BY min(x.n)", [Id, uid(U)]).
 
 %% Resellers > Edit > "Can set forced country", like XC VM: the reseller chooses the country of a line when its package
 %% does not set one
