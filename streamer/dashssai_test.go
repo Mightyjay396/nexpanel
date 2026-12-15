@@ -429,6 +429,7 @@ func TestDashSSAI(t *testing.T) {
 	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
 	sum := map[string]int64{}
 	var lists []string // HLS video playlists seen while playing
+	vseen, aseen := map[int64]seenSeg{}, map[int64]seenSeg{}
 	run := func(until float64) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
@@ -439,6 +440,18 @@ func TestDashSSAI(t *testing.T) {
 				rec := httptest.NewRecorder()
 				serveDashMedia(rec, h, slot{kind: "video"}, ds)
 				lists = append(lists, rec.Body.String())
+				if strings.Contains(rec.Body.String(), "#EXTINF") {
+					keep(t, "video", vseen, rec.Body.String())
+				}
+				for _, sl := range ds.hlsSlots() {
+					if sl.kind == "audio" {
+						rec := httptest.NewRecorder()
+						serveDashMedia(rec, h, sl, ds)
+						if strings.Contains(rec.Body.String(), "#EXTINF") {
+							keep(t, "audio", aseen, rec.Body.String())
+						}
+					}
+				}
 			}
 		}
 		if ds := h.dash.Load(); ds != nil {
@@ -501,6 +514,10 @@ func TestDashSSAI(t *testing.T) {
 		}
 	}
 	checkHLS(t, lists)
+	// the sound has the video's discontinuities (the ad break, both ends) and dates at the same time
+	if n, top := checkAligned(t, "audio", vseen, aseen); n < 10 || top < 2 {
+		t.Errorf("audio: %d segments compared, discontinuity numbers up to %d, want 10+ and 2", n, top)
+	}
 	if sum["retried"] < 2 || sum["hedged"] < 1 || sum["silence_ms"] < 1500 || sum["periods"] < 1 {
 		t.Errorf("stats %v: want retries (late + cut segment), a hedge (slow segment), ~2 s of silence (missing ad audio), period switches", sum)
 	}

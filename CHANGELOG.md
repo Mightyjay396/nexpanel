@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.20
+
+### Fixed
+- **Adaptive quality: sound and picture always together** (DASH channels given as HLS, the apps' every-quality mode
+  and restreamers): every rendition now takes the main video's discontinuities, so the sound, the subtitles and every
+  video quality announce the same discontinuity number for the same time (RFC 8216 6.2.4). Before, each rendition
+  counted its own (a change of the channel's video quality was one for the video only): ExoPlayer (the admin's apps and
+  many Android players) then lined the sound up on its own and played it one to a few seconds off. A segment
+  keeps its numbers, a source going back (backup source) starts the count again for all of them at once.
+- Every media playlist of these channels lists `EXT-X-DISCONTINUITY-SEQUENCE` (also 0) and dates each segment with
+  `EXT-X-PROGRAM-DATE-TIME`, the same date for the same time in every rendition, so players also line the renditions up
+  on it when they open the channel.
+- One `EXT-X-TARGETDURATION` for the sound, the subtitles and every video quality of a channel (Apple HLS authoring
+  8.2), the longest segment rounded to the nearest second (RFC 8216 4.3.3.1), and it never goes down (6.2.2): before,
+  the sound could say 3 and the picture 2, and the value moved with the segments listed (3, then 5, then 3). A live
+  playlist now always lists at least 4 target durations (players stay 3 behind its end).
+
 ## 1.6.19
 
 ### Fixed

@@ -406,7 +406,13 @@ type hlsNum struct {
 	init    string
 	started bool
 	at      map[int64]hlsMark
+	tl      []discMark // the reference rendition: from when each discontinuity number counts
+	pdtSet  bool       // the reference rendition: pdtW0 (unix ms) is the date of source time pdtS0 (90 kHz)
+	pdtS0   int64
+	pdtW0   int64
 }
+
+type discMark struct{ at, disc int64 }
 
 type hlsMark struct {
 	seq, disc int64
@@ -453,9 +459,8 @@ func (h *Hub) notHeld(l []piece) []piece {
 	return out
 }
 
-func (h *Hub) number(key string, l []piece) []hlsMark {
-	h.numMu.Lock()
-	defer h.numMu.Unlock()
+// numOf: the numbers of rendition key (numMu held)
+func (h *Hub) numOf(key string) *hlsNum {
 	if h.hlsNums == nil {
 		h.hlsNums = map[string]*hlsNum{}
 	}
@@ -464,9 +469,43 @@ func (h *Hub) number(key string, l []piece) []hlsMark {
 		n = &hlsNum{last: unset, at: map[int64]hlsMark{}}
 		h.hlsNums[key] = n
 	}
+	return n
+}
+
+// wentBack: the source timeline went back (other source): numbers go on from there, on a new date
+func (n *hlsNum) wentBack(l []piece) {
 	if len(l) > 0 && n.last != unset && l[len(l)-1].start < n.last-60*90000 {
-		n.last, n.at = unset, map[int64]hlsMark{} // the source timeline went back (other source): numbers go on
+		n.last, n.at, n.tl, n.pdtSet = unset, map[int64]hlsMark{}, nil, false
 	}
+}
+
+// purge: what players stopped asking for more than 20 min ago
+func (n *hlsNum) purge() {
+	if len(n.at) <= 4000 {
+		return
+	}
+	cut := n.last - 20*60*90000
+	for t := range n.at {
+		if t < cut {
+			delete(n.at, t)
+		}
+	}
+	if k := sort.Search(len(n.tl), func(i int) bool { return n.tl[i].at > cut }); k > 1 {
+		n.tl = n.tl[k-1:] // the number counting at cut stays
+	}
+}
+
+// discAt: the reference's discontinuity number at source time t (tl not empty)
+func (n *hlsNum) discAt(t int64) int64 {
+	k := sort.Search(len(n.tl), func(i int) bool { return n.tl[i].at > t }) - 1
+	return n.tl[max(k, 0)].disc
+}
+
+func (h *Hub) number(key string, l []piece) []hlsMark {
+	h.numMu.Lock()
+	defer h.numMu.Unlock()
+	n := h.numOf(key)
+	n.wentBack(l)
 	out := make([]hlsMark, len(l))
 	for i, pc := range l {
 		if m, ok := n.at[pc.start]; ok {
@@ -491,16 +530,105 @@ func (h *Hub) number(key string, l []piece) []hlsMark {
 		}
 		m.seq, m.disc, m.ok = n.seq, n.disc, true
 		n.at[pc.start], n.last, n.lastEnd, n.init = m, pc.start, pc.end, init
+		if k := len(n.tl); k == 0 || n.tl[k-1].disc != m.disc {
+			n.tl = append(n.tl, discMark{pc.start, m.disc})
+		}
 		out[i] = m
 	}
-	if len(n.at) > 4000 {
-		for t := range n.at {
-			if t < n.last-20*60*90000 {
-				delete(n.at, t)
-			}
+	n.purge()
+	return out
+}
+
+// follow: the numbers of a rendition other than the reference (audio, subtitles): its own segment numbers (they never
+// move) with the reference's discontinuity number at the same time (the segment's middle), a discontinuity where it
+// changes. A segment the reference has not numbered yet waits for it, unless the reference's next segment of the
+// manifest (rf) starts after it: the reference can still have a discontinuity before it, and numbers never move.
+func (h *Hub) follow(key, ref string, l, rf []piece) []hlsMark {
+	h.numMu.Lock()
+	defer h.numMu.Unlock()
+	r, n := h.numOf(ref), h.numOf(key)
+	n.wentBack(l)
+	next := int64(unset)
+	if k := sort.Search(len(rf), func(i int) bool { return rf[i].start > r.last }); r.last != unset && k < len(rf) {
+		next = rf[k].start
+	}
+	out := make([]hlsMark, len(l))
+	for i, pc := range l {
+		if m, ok := n.at[pc.start]; ok {
+			out[i] = m
+			continue
+		}
+		if n.last != unset && pc.start <= n.last {
+			continue
+		}
+		mid := pc.start + (pc.end-pc.start)/2
+		if len(r.tl) == 0 || mid >= r.lastEnd && (next == unset || mid >= next) {
+			break
+		}
+		d := max(r.discAt(mid), n.disc)
+		var m hlsMark
+		if !n.started {
+			n.seq, n.started = pc.start/90000, true
+		} else {
+			n.seq++
+			m.tag = d > n.disc
+		}
+		m.seq, m.disc, m.ok = n.seq, d, true
+		n.disc = d
+		n.at[pc.start], n.last, n.lastEnd = m, pc.start, pc.end
+		out[i] = m
+	}
+	n.purge()
+	return out
+}
+
+// hlsRef: the rendition whose discontinuities every rendition takes: the main video, else (radio) the first sound
+func (d *dashSession) hlsRef() slot {
+	if l := d.tsSlots(); len(l) > 0 {
+		return l[0]
+	}
+	return slot{kind: "video"}
+}
+
+// hlsMarks: the numbers of rendition s. Every rendition takes the reference's discontinuities, so matching content
+// has the same discontinuity number everywhere (RFC 8216 6.2.4): players keeping one timestamp adjuster per number
+// (ExoPlayer) keep the sound with the picture
+func (d *dashSession) hlsMarks(h *Hub, s, ref slot, l []piece, listed func(slot) []piece) []hlsMark {
+	switch {
+	case s.kind == "video" && s.id != "":
+		return d.rsMarks(h, l, listed(slot{kind: "video"}))
+	case s == ref:
+		return h.number(s.key(), l)
+	}
+	h.number(ref.key(), listed(ref))
+	return h.follow(s.key(), ref.key(), l, h.notHeld(d.line(ref)))
+}
+
+// pdtBase: the date of the reference's timeline, set when first listed (pos: the source time the output reached, now);
+// every rendition dates its segments from it (EXT-X-PROGRAM-DATE-TIME: the same date for the same time everywhere)
+func (h *Hub) pdtBase(ref string, pos int64) (int64, int64) {
+	h.numMu.Lock()
+	defer h.numMu.Unlock()
+	r := h.numOf(ref)
+	if !r.pdtSet {
+		r.pdtS0, r.pdtW0, r.pdtSet = pos, time.Now().UnixMilli(), true
+	}
+	return r.pdtS0, r.pdtW0
+}
+
+// targetDur: the channel's target duration, the same in every rendition (Apple 8.2) and never going down (RFC 8216
+// 6.2.2), from the longest segment of the lines, rounded to the nearest second (4.3.3.1)
+func (h *Hub) targetDur(ls ...[]piece) int64 {
+	td := int64(1)
+	for _, l := range ls {
+		for _, pc := range l {
+			td = max(td, int64(math.Round(float64(pc.end-pc.start)/90000)))
 		}
 	}
-	return out
+	h.numMu.Lock()
+	defer h.numMu.Unlock()
+	h.hlsTD = max(h.hlsTD, td)
+	return h.hlsTD
 }
 
 func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
@@ -514,13 +642,9 @@ func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
 		return l
 	}
 	l := listed(s)
-	var marks []hlsMark
+	ref := ds.hlsRef()
+	marks := ds.hlsMarks(h, s, ref, l, listed)
 	rsq := s.kind == "video" && s.id != ""
-	if rsq {
-		marks = ds.rsMarks(h, l, listed(slot{kind: "video"}))
-	} else {
-		marks = h.number(s.key(), l)
-	}
 	var list []int
 	for i := range l {
 		if marks[i].ok {
@@ -536,8 +660,17 @@ func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
 		}
 	}
 	live := ds.isLive()
+	td := h.targetDur(l, listed(ref))
 	if n := max(cfg().HLSList, 6); live && len(list) > n {
-		list = list[len(list)-n:]
+		// players stay 3 target durations behind the end (RFC 8216 6.3.3): one more is listed before that
+		k, sum := len(list)-n, int64(0)
+		for _, i := range list[k:] {
+			sum += l[i].end - l[i].start
+		}
+		for ; k > 0 && sum < 4*td*90000; k-- {
+			sum += l[list[k-1]].end - l[list[k-1]].start
+		}
+		list = list[k:]
 	}
 	maxd, win := 1.0, 0.0
 	for _, i := range list {
@@ -553,12 +686,13 @@ func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
 	}
 	rid := slotRID(s)
 	var b strings.Builder
-	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n", int(math.Ceil(maxd)))
+	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n", td)
+	var s0, w0 int64
 	if len(list) > 0 {
 		m := marks[list[0]]
-		fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n", m.seq)
-		if m.disc > 0 {
-			fmt.Fprintf(&b, "#EXT-X-DISCONTINUITY-SEQUENCE:%d\n", m.disc)
+		fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n#EXT-X-DISCONTINUITY-SEQUENCE:%d\n", m.seq, m.disc)
+		if live {
+			s0, w0 = h.pdtBase(ref.key(), h.dashPos.Load())
 		}
 	}
 	if !live {
@@ -567,6 +701,9 @@ func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
 	for k, i := range list {
 		if k > 0 && marks[i].tag {
 			b.WriteString("#EXT-X-DISCONTINUITY\n")
+		}
+		if live { // the same date for the same time in every rendition (players line the renditions up on it)
+			fmt.Fprintf(&b, "#EXT-X-PROGRAM-DATE-TIME:%s\n", time.UnixMilli(w0+(l[i].start-s0)/90).UTC().Format("2006-01-02T15:04:05.000Z"))
 		}
 		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s/%d_%d%s\n", float64(l[i].end-l[i].start)/90000, rid, marks[i].seq, l[i].start, ext)
 	}
