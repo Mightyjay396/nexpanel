@@ -150,7 +150,8 @@ func (d *dashSession) pathResult(p string, err error, took time.Duration) {
 		pathOf(p).ok(took)
 	case p != d.c.Proxy && (httpCode(err) == 401 || httpCode(err) == 403):
 		d.altRefused.Store(true) // the source wants its own exit (address-bound links): no other path for this channel
-	case errors.Is(err, errLate) || httpCode(err) == 0 && !errors.Is(err, context.Canceled) && !errors.Is(err, errNoKey):
+	// a stuck connection is the channel's own (a fresh one is opened, unstick): not its proxy failing for every channel
+	case errors.Is(err, errLate) || httpCode(err) == 0 && !errors.Is(err, context.Canceled) && !errors.Is(err, errNoKey) && !errors.Is(err, errConnStuck):
 		sw := cfg().ProxySwitch
 		if !sw && !proxyDown(err) {
 			return // failover only: late or slow is not a failure of the proxy

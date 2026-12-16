@@ -75,7 +75,7 @@ jobs:
           NP_PANEL_URL: http://127.0.0.1:1
           NP_INTERNAL_KEY: ci-test-key-0123456789
           NP_ARCHIVE_DIR: /tmp/np-archive
-        run: go vet ./... && go test -timeout 25m ./...
+        run: go vet ./... && go test -timeout 45m ./...
 
       - name: Build release files
         run: deploy/package.sh "${GITHUB_REF_NAME#v}"

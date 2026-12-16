@@ -20,6 +20,10 @@ const (
 	backupMargin  = 5 * time.Second
 	dashQuickFor  = 10 * time.Minute
 	retryMax      = 8 * time.Second // the longest wait between attempts dashQuickFor after the source last gave media
+	// dashRetryFirst: a DASH channel without backup whose manifest still answers gives the stalled segment's own retry
+	// (on a fresh connection, by another proxy of its group) that long more before it asks the whole source again:
+	// players never restart for one segment
+	dashRetryFirst = 4 * time.Second
 )
 
 var errStalled = errors.New("stalled") // the cause of a pull stallWatch ended
@@ -62,13 +66,25 @@ func (h *Hub) stallWatch(ctx context.Context, cut context.CancelCauseFunc, quick
 		if due := time.UnixMilli(h.dueAt.Load()); due.After(ref) {
 			ref = due
 		}
-		if now.Sub(ref) >= backupStall && h.bufferEmpty() {
+		quiet := now.Sub(ref)
+		if quiet >= backupStall && h.bufferEmpty() && (!single || quiet >= backupStall+dashRetryFirst || !h.manifestAnswers()) {
 			msg := fmt.Sprintf("nothing received for %d s", int(now.Sub(ref)/time.Second))
 			why.Store(&msg)
 			cut(errStalled)
 			return
 		}
 	}
+}
+
+// manifestAnswers: the DASH source's manifest came within backupStall (the source answers, only segments are stuck)
+func (h *Hub) manifestAnswers() bool {
+	ds := h.dash.Load()
+	if ds == nil {
+		return false
+	}
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	return time.Since(ds.fetched) < backupStall
 }
 
 // bufferEmpty: what the viewers have ahead runs out (DASH: under backupMargin ready ahead of the output)

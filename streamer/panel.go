@@ -676,7 +676,8 @@ func chanClient(proxy string, id int64) *http.Client {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
 		DisableCompression:    true,
-		HTTP2:                 &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second},
+		// a connection with nothing received for 5 s is pinged, closed without an answer 5 s later (Chromium: 10 s)
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 5 * time.Second, PingTimeout: 5 * time.Second, WriteByteTimeout: 10 * time.Second},
 	}
 	if proxy != "" {
 		if u, err := url.Parse(proxy); err == nil {

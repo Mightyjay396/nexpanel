@@ -535,9 +535,11 @@ type dashSession struct {
 	cache      map[string]*segEntry
 	sidx       map[string][]dashSeg
 	onKID      func(kid [16]byte, track string)
-	played     atomic.Bool   // a segment played: refused / missing segments are asked again (late CDN edge, token turn)
-	slots      chan struct{} // downloads in flight for this channel
-	uslots     chan struct{} // 2 more for segments a player waits for, when the buffer health manager steers (bhMode "on")
+	played     atomic.Bool          // a segment played: refused / missing segments are asked again (late CDN edge, token turn)
+	slots      chan struct{}        // downloads in flight for this channel
+	uslots     chan struct{}        // 2 more for segments a player waits for (and those the buffer health manager rushes)
+	parting    map[string]*segEntry // what was downloaded fine when the session ended (sweeper), for the next connection
+	segDone    chan struct{}        // a media download ended (cap 1)
 	// duplicate downloads (dashtl.go hedged): bytes saved up for them, one in flight
 	hedgeMu    sync.Mutex
 	hedgeBytes int64
@@ -706,7 +708,7 @@ func (e *segEntry) dead() error {
 }
 
 func newDashSession(u string, c Content) *dashSession {
-	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), srcRefused: &refusal{}, srcIn: &atomic.Int64{}, upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), uslots: make(chan struct{}, 2), hedgeBytes: hedgeStart,
+	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), srcRefused: &refusal{}, srcIn: &atomic.Int64{}, upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), uslots: make(chan struct{}, 2), segDone: make(chan struct{}, 1), hedgeBytes: hedgeStart,
 		inits: map[string]*initEntry{}, cache: map[string]*segEntry{}, sidx: map[string][]dashSeg{}, rend: map[string]*rendEntry{}}
 }
 
@@ -1093,7 +1095,7 @@ const (
 )
 
 func (d *dashSession) loadInit(e *initEntry, r *dashRep, budget time.Duration) {
-	b, err := d.load(d.ctx, r.initU(), r.initRng, budget, 3*time.Second)
+	b, err := d.load(d.ctx, r.initU(), r.initRng, nil, budget, 3*time.Second)
 	var tracks map[uint32]*mp4Track
 	if err == nil {
 		tracks, err = parseInit(b)
@@ -1145,10 +1147,35 @@ func (d *dashSession) goodInits() map[string]*initEntry {
 	return m
 }
 
+// goodSegs: the media segments downloaded fine, kept for the next connection to the same source (a player keeps its
+// buffer through a network error); the next session's sweeper ages them like its own
+func (d *dashSession) goodSegs() map[string]*segEntry {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.parting != nil {
+		return d.parting
+	}
+	return d.keptLocked()
+}
+
+func (d *dashSession) keptLocked() map[string]*segEntry {
+	m := map[string]*segEntry{}
+	for k, e := range d.cache {
+		select {
+		case <-e.done:
+			if e.err == nil && len(e.data) > 0 {
+				m[k] = e
+			}
+		default:
+		}
+	}
+	return m
+}
+
 // segment: one media segment, downloaded once for the TS pull, the read-ahead and the HLS viewers
 func (d *dashSession) segment(ctx context.Context, r *dashRep, s dashSeg) ([]byte, error) {
 	budget, slow := segTimes(float64(s.d) / float64(max(r.ts, 1)))
-	return d.load(ctx, r.segURL(s), s.rng, budget, slow)
+	return d.load(ctx, r.segURL(s), s.rng, r, budget, slow)
 }
 
 // samples returns the decrypted samples of one segment with their track (shared: read-only for the caller)
@@ -1158,7 +1185,7 @@ func (d *dashSession) samples(ctx context.Context, r *dashRep, s dashSeg) (*mp4T
 		return nil, nil, fmt.Errorf("%w: %w", errInit, err)
 	}
 	budget, slow := segTimes(float64(s.d) / float64(max(r.ts, 1)))
-	e, err := d.entry(ctx, r.segURL(s), s.rng, budget, slow)
+	e, err := d.entry(ctx, r.segURL(s), s.rng, r, budget, slow)
 	if err != nil {
 		return nil, nil, err
 	}

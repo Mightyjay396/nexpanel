@@ -3,6 +3,35 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.21
+
+### Fixed
+- **A stalled segment is asked again on a fresh connection, like players do** (DASH channels): a download with no byte
+  for 8 s is now a stuck connection: the channel's connection to that source (or proxy) is replaced and the segment
+  asked again at once on the new one (OkHttp/ExoPlayer, Chrome). Before, the retry could go on the same dead HTTP/2
+  connection. Connections with nothing received for 5 s are pinged and closed after 5 more without an answer.
+- A DASH channel without a backup source whose manifest still answers no longer reconnects to its source before the
+  stalled segment's own retry had its chance: the reconnect waits 12 s without data (was 8 s; still 8 s when the
+  manifest does not answer either) and an empty buffer. Players never restart a stream for one segment.
+- The segments already downloaded are kept through a reconnect to the same source (a player keeps its buffer through
+  a network error): the new connection goes on with them instead of asking them again.
+- **The next segment to play always comes first**: while less than half of the buffer is ready, a channel downloads 2
+  video segments at a time in play order and asks the next one as soon as one ends (was up to 8 at once, topped up at
+  the output's pace), and a segment a player waits for always takes the 2 places kept for it, whatever the DASH buffer
+  health setting.
+- Adaptive quality: a segment that comes in one burst (a small segment on a fast link) now counts in the bandwidth
+  estimate, its time taken as 50 ms at least (hls.js): before, once the buffer was full of low-quality segments the
+  estimate could stay at the slow link's value and the channel stayed on the low quality after the link came back.
+  Every video download is measured, also the first one of a segment the output waits for.
+
+### Added
+- DASH channels count what moved their output ahead of real time, the margin to live it eats (stream stats
+  `margin_moves_s`): holes in the source closed, rebuffers restarting with a fresh prebuffer, jumps (a refused start,
+  an output past the longest delay), reconnections starting at the live delay. A fall of the margin by one of them,
+  or in one step, is told in the channel's events with what moved (once a minute at most; a source that stops
+  publishing, where the margin falls with the clock, is not). Some channels were seen playing 14 to 22 s behind live
+  instead of their 60 s delay. Only pieces that went out count: a channel that never plays tells nothing.
+
 ## 1.6.20
 
 ### Fixed

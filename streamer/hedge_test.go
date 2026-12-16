@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -71,7 +72,7 @@ func TestHedgeOnlyWhenAtRisk(t *testing.T) {
 	var hits atomic.Int32
 	srv := slowSource(t, 400*time.Millisecond, &hits)
 	ds := newDashSession(srv.URL+"/live.mpd", Content{ID: 2, DRMKeys: ckKeys})
-	e := ds.start(srv.URL+"/ahead.m4s", "", 10*time.Second, 50*time.Millisecond, 20*time.Second)
+	e := ds.start(srv.URL+"/ahead.m4s", "", nil, 10*time.Second, 50*time.Millisecond, 20*time.Second)
 	<-e.done
 	if e.err != nil || hits.Load() != 1 || ds.st.hedged.Load() != 0 {
 		t.Fatalf("read ahead: err %v, %d requests, %d duplicates", e.err, hits.Load(), ds.st.hedged.Load())
@@ -89,10 +90,10 @@ func TestHedgeOnlyWhenAtRisk(t *testing.T) {
 		w.Write([]byte("segment"))
 	}))
 	defer stuck.Close()
-	ds.start(stuck.URL+"/2.m4s", "", 10*time.Second, 50*time.Millisecond, 20*time.Second)
+	ds.start(stuck.URL+"/2.m4s", "", nil, 10*time.Second, 50*time.Millisecond, 20*time.Second)
 	time.Sleep(200 * time.Millisecond)
 	t0 := time.Now()
-	b, err := ds.load(context.Background(), stuck.URL+"/2.m4s", "", 10*time.Second, 50*time.Millisecond)
+	b, err := ds.load(context.Background(), stuck.URL+"/2.m4s", "", nil, 10*time.Second, 50*time.Millisecond)
 	if err != nil || string(b) != "segment" || time.Since(t0) > time.Second || n.Load() != 2 {
 		t.Fatalf("player waiting: %q %v after %v, %d requests", b, err, time.Since(t0), n.Load())
 	}
@@ -213,7 +214,8 @@ func TestHedgeReadAheadOnlyAtRisk(t *testing.T) {
 	defer cancel()
 	ds.ctx = ctx
 	p := &dashPull{h: testHub(), ds: ds, slots: []slot{{kind: "video"}}}
-	p.ahead(lead, 0, 30*time.Second)
+	p.h.health().readyMs.Store(30000) // a full buffer: not the 2 at a time under half
+	p.ahead(lead, 0, 30*time.Second, math.MaxInt64)
 	for end := time.Now().Add(8 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		ds.mu.Lock()
 		left := 0

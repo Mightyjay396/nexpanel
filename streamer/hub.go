@@ -84,11 +84,14 @@ type Hub struct {
 	fastAt     time.Time             // last reconnect made at once without counting an attempt (loop goroutine only)
 	dinits     map[string]*initEntry // DASH inits kept across reconnects to the same source (pull goroutine only)
 	dinitSrc   string
+	dsegs      map[string]*segEntry // and the media segments downloaded fine, with when that connection ended
+	dsegAt     time.Time
 	mpdMiss    string                    // the proxy the last DASH reconnect did not get its manifest by (backup.go; pull goroutine only)
 	abrLast    abrCarry                  // adaptive quality where the last connection was (pull goroutine only)
 	habr       atomic.Pointer[hlsABR]    // adaptive quality of the HLS source playing (hlsabr.go)
 	qrel       atomic.Pointer[qualRelay] // every quality of the HLS source relayed to the apps (qualrelay.go)
 	dashPos    atomic.Int64              // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
+	margin     marginWatch               // DASH: the margin to live as the last piece left (dashtl.go watchMargin)
 	numMu      sync.Mutex
 	hlsNums    map[string]*hlsNum // DASH HLS renditions: sequence / discontinuity numbers
 	hlsTD      int64              // DASH HLS: the target duration (s) of every rendition, only going up
@@ -294,7 +297,7 @@ func (h *Hub) restartWith(own, fresh bool) {
 	}
 	if fresh {
 		dropClients(h.id)
-		h.dinits, h.dinitSrc, h.abrLast = nil, "", abrCarry{}
+		h.dinits, h.dinitSrc, h.abrLast, h.dsegs = nil, "", abrCarry{}, nil
 	}
 	h.mu.Lock()
 	h.tries, h.srcIdx, h.lastErr, h.lastKind, h.failFrom = 0, 0, "", "", time.Time{}
@@ -488,6 +491,7 @@ func (h *Hub) stats(hls int) map[string]any {
 		if bhMode() != "off" {
 			m["health"] = h.health().stats()
 		}
+		m["margin_moves_s"] = h.margin.stats()
 		mem["dash_cache"], mem["rend"] = ds.cacheBytes.Load(), ds.rendBytes()
 	}
 	var total int64

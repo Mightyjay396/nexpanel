@@ -172,7 +172,7 @@ func TestSegCacheBounded(t *testing.T) {
 	defer cancel()
 	d.ctx = ctx
 	for i := 0; i < 400; i++ {
-		e := d.start(srv.URL+"/"+strings.Repeat("n", i%7)+string(rune('A'+i%50))+strings.Repeat("z", i/50)+".m4s", "", 10*time.Second, time.Second, 20*time.Second)
+		e := d.start(srv.URL+"/"+strings.Repeat("n", i%7)+string(rune('A'+i%50))+strings.Repeat("z", i/50)+".m4s", "", nil, 10*time.Second, time.Second, 20*time.Second)
 		<-e.done
 		if b := d.cacheBytes.Load(); b > segCacheMax() {
 			t.Fatalf("segment %d: %d MB kept", i, b>>20)

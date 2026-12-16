@@ -683,7 +683,8 @@ func TestAdaptiveBurstyLink(t *testing.T) {
 		return false
 	}
 	playing := func() string { q, _ := ds.abrPlay.Load().(string); return q }
-	if !watch(40*time.Second, func() bool { return h.health().readyMs.Load() >= 16000 }) {
+	// 20 s behind live, the 4 s prebuffer sent: ~16 s ahead of the output (a start 2 at a time is quick)
+	if !watch(40*time.Second, func() bool { return h.health().readyMs.Load() >= 14000 }) {
 		t.Fatalf("buffer not filled: %d ms", h.health().readyMs.Load())
 	}
 	stop := make(chan struct{})

@@ -162,10 +162,12 @@ func (b *bwEst) add(n int) {
 	}
 }
 
+// end measures what the download brought even when it came in a burst (a small segment on a fast link): its time is
+// taken as 50 ms at least (hls.js minDelayMs), else a full buffer of small segments never shows the link came back
 func (b *bwEst) end(flowed bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.measureLocked(20 * time.Millisecond)
+	b.measureLocked(0)
 	b.active--
 	if !flowed {
 		return

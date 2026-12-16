@@ -254,7 +254,7 @@ func TestProxyFailoverDead(t *testing.T) {
 	dead, alive := deadProxy(t), fwdProxy(t, 0, &okHits)
 	d := groupSession(src.URL, dead, alive)
 	t0 := time.Now()
-	b, err := d.load(context.Background(), src.URL+"/1.m4s", "", 10*time.Second, 2*time.Second)
+	b, err := d.load(context.Background(), src.URL+"/1.m4s", "", nil, 10*time.Second, 2*time.Second)
 	if err != nil || string(b) != "seg" || time.Since(t0) > 3*time.Second || okHits.Load() != 1 {
 		t.Fatalf("segment by the group: %q %v after %v, other proxy asked %d", b, err, time.Since(t0), okHits.Load())
 	}
