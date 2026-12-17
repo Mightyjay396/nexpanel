@@ -145,6 +145,7 @@ type ssaiSrc struct {
 	stallDead          bool // the frozen requests never get an answer (a dead connection), only the new ones after stallTo
 	// a tunnel that resets: the programme's requests get their connection closed from resetFrom until resetTo
 	resetFrom, resetTo float64
+	again              float64 // > 0: the same ad break (the same files) again this long after the first one
 }
 
 // spliceT: start (s) of programme segment n in splice mode: 1 s segments, the one at the break start 0.4 s long
@@ -219,17 +220,30 @@ func (s *ssaiSrc) mpd() string {
 	default:
 		content("c1", 0, s.adFrom)
 	}
-	if now >= s.adFrom {
-		fmt.Fprintf(&b, `<Period id="ad1" start="PT%.3fS">`, s.adFrom)
+	ad := func(id string, start float64) {
+		fmt.Fprintf(&b, `<Period id="%s" start="PT%.3fS">`, id, start)
 		b.WriteString(`<AdaptationSet contentType="video" mimeType="video/mp4"><SegmentTemplate timescale="90000" duration="180000" startNumber="1" initialization="/ad/v/init.mp4" media="/ad/v/$Number$.m4s"/><Representation id="av" bandwidth="2000000" width="1280" height="720" codecs="avc1.4d401e"/></AdaptationSet>`)
 		b.WriteString(`<AdaptationSet contentType="audio" mimeType="audio/mp4" lang="fr"><SegmentTemplate timescale="48000" duration="96000" startNumber="1" initialization="/ad/a/init.mp4" media="/ad/a/$Number$.m4s"/><Representation id="aa" bandwidth="96000" codecs="mp4a.40.2"/></AdaptationSet>`)
 		b.WriteString(`</Period>`)
 	}
+	if now >= s.adFrom {
+		ad("ad1", s.adFrom)
+	}
+	a2 := s.adTo + s.again
 	if now >= s.adTo {
-		if s.splice {
+		switch {
+		case s.splice:
 			content("c2", s.spliceT(int64(s.adTo)+1), 1e9) // the programme comes back where its next segment starts
-		} else {
+		case s.again > 0 && now >= a2:
+			content("c2", s.adTo, a2)
+		default:
 			content("c2", s.adTo, 1e9)
+		}
+	}
+	if s.again > 0 && now >= a2 {
+		ad("ad2", a2)
+		if e2 := a2 + s.adTo - s.adFrom; now >= e2 {
+			content("c3", e2, 1e9)
 		}
 	}
 	b.WriteString(`</MPD>`)
@@ -813,4 +827,49 @@ func testSettings(t *testing.T, f func(*Settings)) {
 		set = old
 		setMu.Unlock()
 	})
+}
+
+// an ad server serving the same ad file in each break (the same addresses, numbered from 1): the second break plays
+// from what the first one downloaded. Before, a file played went 15 s later even though the next break listed it:
+// the buffer fell at once to that break (every few minutes on such channels) and the files were downloaded again
+func TestDashAdServedTwice(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-40 * time.Second), adFrom: 44, adTo: 48, again: 18, hits: map[string]int{}}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	events := panelEvents(t)
+	testSettings(t, func(s *Settings) { s.DashDelay, s.Prebuffer = 24, 2 })
+	h := testHub()
+	h.id = 9894
+	c := Content{ID: 9894, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.pullDASH(ctx, c.Sources[0], "", &c, func() {}) }()
+	var played2 bool
+	for end := time.Now().Add(80 * time.Second); time.Now().Before(end) && !played2; time.Sleep(250 * time.Millisecond) {
+		played2 = float64(h.dashPos.Load())/90000 > s.adTo+s.again+3
+	}
+	rb := h.margin.moves[moveRebuffer].Load()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	s.mu.Lock()
+	v1, a1 := s.hits["/ad/v/1.m4s"], s.hits["/ad/a/1.m4s"]
+	s.mu.Unlock()
+	var fell []string
+	for _, e := range events() {
+		if strings.Contains(e, "faster than it plays") {
+			fell = append(fell, e)
+		}
+	}
+	t.Logf("second break played %v, ad file 1 downloaded %d (video) %d (audio) times, output ran dry %.1f s, fell %v", played2, v1, a1, float64(rb)/90000, fell)
+	if !played2 {
+		t.Fatal("the output did not reach the second break")
+	}
+	if v1 != 1 || a1 != 1 || len(fell) > 0 || rb > 0 {
+		t.Fatal("the second break lost what the first one downloaded")
+	}
 }

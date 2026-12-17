@@ -79,12 +79,13 @@ func main() {
 	}
 	memInit()
 	handoverInit()
+	useSavedPanel()
 	if isProxy {
 		runProxy()
 		return
 	}
 	outMbps.Store(0.0)
-	loadSettings()
+	startSettings()
 	go settingsLoop()
 	if isLB {
 		loadReplica()

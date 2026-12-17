@@ -3,6 +3,38 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.22
+
+### Fixed
+- **An update no longer starts the channels on the engine's built-in 30 s DASH delay**: when the panel restarted at
+  the same time as the engine (an update restarting both), the new engine could not read the settings and started
+  every channel it took over with the built-in defaults (30 s delay instead of the 60 s set), and kept them: a channel
+  keeps its delay for its whole stream and a reconnect goes on from where it played, so those channels stayed with
+  about 20 s margin to live instead of about 50 s and froze on source hiccups the others went through. The previous
+  engine now hands its settings over with the channels, and the engine keeps the last settings it received on disk
+  (readable by its own user only) to start with while the panel does not answer; the panel's settings still win as
+  soon as it answers.
+- **A load balancer whose main server address was changed in the panel asked its settings at the old address on
+  every engine start** (refused), so even a plain engine update fell on the built-in defaults; the address chosen in
+  the panel is now used from the first request.
+- **A reconnect no longer throws away the buffer of a channel whose adaptive quality went down** (DASH): the
+  segments already downloaded in the higher quality are carried over to the new connection, but the lower quality
+  then applied from the start, so they were asked again in the lower one on the link that had just slowed down
+  (in a test: 21 s ready fell to 2 s, 15 segments asked again). The new connection now goes on with the quality
+  steps as they were: what was downloaded plays as it is, the lower quality starts at the first segment not carried
+  over, like a player's buffer. The pull that ends no longer measures its cancelled downloads as the buffer.
+- **An ad break served again no longer empties the buffer** (DASH, SSAI): some ad servers serve the same ad file
+  in every break (same addresses, numbered from 1). The next break plays from what the first
+  one downloaded, but a file played was let go 15 s later even when the next break, already listed, needed it: the
+  buffer fell at once down to that break (seen every few minutes on such channels: 47 s ready to 7-27 s) and
+  the files were downloaded again. A file listed again further on is now kept until it plays there.
+
+### Added
+- A DASH channel whose ready buffer falls faster than it plays (more than the time gone plus 2 segments, 4 s at
+  least) tells it in its events, with what changed at that moment (new connection to the source, quality changed,
+  new manifest, or nothing else) and the first segment missing (quality, not asked yet / downloading / failed): the
+  cause of a buffer emptied at once shows the next time it happens.
+
 ## 1.6.21
 
 ### Fixed

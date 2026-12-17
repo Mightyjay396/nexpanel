@@ -599,11 +599,12 @@ type initEntry struct {
 }
 
 type segEntry struct {
-	data []byte // raw media segment
-	err  error
-	done chan struct{}
-	at   time.Time
-	used time.Time // last handed to the TS pull or a viewer
+	data  []byte // raw media segment
+	err   error
+	done  chan struct{}
+	at    time.Time
+	used  time.Time // last handed to the TS pull or a viewer
+	again time.Time // asked again to play later (the same file in the next ad break): kept as if new
 	// when it must play (downloaded ahead: later), closed when a player waits for it
 	need     atomic.Int64
 	urgent   chan struct{}

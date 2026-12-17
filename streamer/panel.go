@@ -492,7 +492,7 @@ var (
 func loadSettings() {
 	var s Settings
 	if err := panelGet("/internal/settings", &s); err == nil {
-		applySettings(s)
+		panelSettings(s)
 	}
 }
 

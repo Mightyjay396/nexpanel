@@ -86,9 +86,10 @@ type snapSess struct {
 }
 
 type snapshot struct {
-	PID      int        `json:"pid"`
-	Channels []snapChan `json:"channels"`
-	Sessions []snapSess `json:"sessions"`
+	PID      int             `json:"pid"`
+	Channels []snapChan      `json:"channels"`
+	Sessions []snapSess      `json:"sessions"`
+	Settings json.RawMessage `json:"settings,omitempty"` // the previous engine's (the panel may restart at the same time)
 }
 
 type adoptMsg struct {
@@ -474,6 +475,9 @@ func handleServing(w http.ResponseWriter, r *http.Request) {
 
 func buildSnapshot() snapshot {
 	s := snapshot{PID: os.Getpid()}
+	if b := lastSet.Load(); b != nil {
+		s.Settings = *b
+	}
 	hubsMu.RLock()
 	for id, h := range hubs {
 		h.mu.Lock()
@@ -911,6 +915,7 @@ func takeover() {
 		log.Printf("handover: the previous engine did not hand over (%v): exiting, it keeps serving", err)
 		os.Exit(1)
 	}
+	keptSettings(snap.Settings, "previous engine's settings") // before any channel starts here
 	cfgs := map[int64]Content{}
 	for _, c := range snap.Channels {
 		ps := peerSeq{next: c.NextSeq, disc: c.DiscSeq, at: time.Now()}

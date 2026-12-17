@@ -183,7 +183,7 @@ func handleMsg(data []byte) {
 	case "settings":
 		var s Settings
 		if json.Unmarshal(m.V, &s) == nil {
-			applySettings(s)
+			panelSettings(s)
 		}
 	case "lb_down":
 		dropRedirects()

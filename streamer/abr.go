@@ -537,39 +537,69 @@ func (d *dashSession) halfThereLocked(pc piece) bool {
 	return ok && size > 0 && e.got.Load()*2 >= size
 }
 
-// abrCarry: what a reconnect to the same source starts from: the quality last asked for and the bandwidth measured
+// abrCarry: what a reconnect to the same source starts from: the quality steps and the bandwidth measured
 type abrCarry struct {
-	q    string
-	bw   float64
-	wait time.Duration // per segment
-	at   time.Time
-	src  string // an HLS source's (hlsabr.go)
+	q     string
+	steps []qStep // a DASH source's steps as they were (media times): what was downloaded keeps its quality
+	bw    float64
+	wait  time.Duration // per segment
+	at    time.Time
+	src   string // an HLS source's (hlsabr.go)
 }
 
 func (d *dashSession) carry() abrCarry {
 	e, ok := d.bw.estimate()
 	if !ok {
-		return abrCarry{}
+		e = 0
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	q := ""
-	if n := len(d.steps); n > 0 {
-		q = d.steps[n-1].q
+	if e <= 0 && len(d.steps) == 0 {
+		return abrCarry{}
 	}
-	return abrCarry{q: q, bw: e, wait: d.bw.waitPerSeg(), at: time.Now()}
+	return abrCarry{steps: slices.Clone(d.steps), bw: e, wait: d.bw.waitPerSeg(), at: time.Now()}
 }
 
-// resume: within 2 minutes the new connection starts where the last one was (not back on the top quality the
-// connection could not carry), its measure going on from the last one
+// resume: within 2 minutes the new connection goes on with the steps of the last one, its measure going on from the
+// last one: the segments carried over play in the quality they were downloaded in (like a player's buffer), the lower
+// quality only from where it was asked (not back on the top quality the connection could not carry). Before, the last
+// quality applied from the start: what was carried in the higher one was asked again in the lower one (21 s ready -> 2 s)
 func (d *dashSession) resume(c abrCarry) {
 	if c.at.IsZero() || c.src != "" || time.Since(c.at) > 2*time.Minute {
 		return
 	}
-	d.bw.seed(c.bw, c.wait)
-	if c.q != "" {
-		d.stepTo(c.q, 0)
+	if c.bw > 0 {
+		d.bw.seed(c.bw, c.wait)
 	}
+	if len(c.steps) > 0 {
+		d.mu.Lock()
+		d.steps = slices.Clone(c.steps)
+		clear(d.lines)
+		d.mu.Unlock()
+	}
+}
+
+// resumeFrom (a reconnect, at its first piece i): the quality the last connection asked last starts at the first
+// segment not carried over, like a player's switch: the one it was downloading in the higher quality before the step
+// (its half lost with the connection) is not asked again in it on a link that could not carry it
+func (d *dashSession) resumeFrom(lead []piece, i int) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := len(d.steps)
+	if n == 0 || i >= len(lead) {
+		return false
+	}
+	last := d.steps[n-1]
+	f := d.firstNotReadyLocked(lead, i, true)
+	if f >= last.from {
+		return false
+	}
+	for len(d.steps) > 0 && d.steps[len(d.steps)-1].from >= f {
+		d.steps = d.steps[:len(d.steps)-1]
+	}
+	d.steps = append(d.steps, qStep{last.q, f})
+	clear(d.lines)
+	return true
 }
 
 // firstNotReady: start of the first lead segment from i on not downloaded (nor downloading; with abandon, nor half

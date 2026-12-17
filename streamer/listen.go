@@ -275,6 +275,14 @@ func bootPorts() savedPorts {
 	return s
 }
 
+// useSavedPanel: the main server's address last chosen in the panel, before the first request to it (the settings at
+// start went to the installation's address, refused once the main's port was moved)
+func useSavedPanel() {
+	if b := bootPorts(); b.Panel != "" && nodeID != 1 {
+		panelBase.Store(&b.Panel)
+	}
+}
+
 func initEdge(h http.Handler) {
 	edgeHTTP.srv, edgeTLS.srv = newEdgeServer(h), newEdgeServer(h)
 	edgeHTTP.srv.ConnContext = linkConnCtx
@@ -285,9 +293,6 @@ func initEdge(h http.Handler) {
 // serveEdge opens the ports and blocks; a saved HTTP port that cannot open falls back to the installation's
 func serveEdge() {
 	b := bootPorts()
-	if b.Panel != "" && nodeID != 1 {
-		panelBase.Store(&b.Panel)
-	}
 	edgeTLS.set(b.HTTPS)
 	if err := edgeHTTP.set(b.HTTP); err != nil {
 		env := envInt("NP_EDGE_PORT", 0)

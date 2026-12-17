@@ -656,6 +656,13 @@ func (d *dashSession) start(u, rng string, rep *dashRep, budget, slow, playIn ti
 		if p := e.src.Load(); p == nil || *p != u {
 			e.src.Store(&u)
 		}
+		if playIn > 0 && !e.used.IsZero() {
+			// played, and listed again further on (an ad server serves the same ad file in each break): it plays again
+			// then, so the sweep keeps it for that time instead of letting it go 15 s after the first time
+			now := time.Now()
+			e.used, e.again = time.Time{}, now
+			e.need.Store(now.Add(playIn).UnixNano())
+		}
 		return e
 	}
 	e := &segEntry{done: make(chan struct{}), at: time.Now(), urgent: make(chan struct{}), rushC: make(chan struct{})}
@@ -738,7 +745,11 @@ func (d *dashSession) sweepLocked(now time.Time) {
 		}
 	}
 	for k, v := range d.cache {
-		if !v.used.IsZero() && now.Sub(v.used) > played || now.Sub(v.at) > max(keep, played) {
+		born := v.at
+		if v.again.After(born) {
+			born = v.again
+		}
+		if !v.used.IsZero() && now.Sub(v.used) > played && !v.needAt().After(now) || now.Sub(born) > max(keep, played) {
 			delete(d.cache, k)
 			continue
 		}
@@ -1476,6 +1487,12 @@ type dashPull struct {
 	abrAt   time.Time
 	abrOne  bool
 	abrFell bool // the last change went down
+	// a ready buffer falling faster than it plays (health.go fellWhy): what this pull saw at its last measure
+	observed bool
+	obsSw    int64
+	obsGen   int
+	obsPos   int64
+	fellLog  time.Time
 	// the lead piece being sent and the read-ahead window, for topUp (another goroutine); aheadMu: one ahead at a time
 	curPos, curWin atomic.Int64
 	aheadMu        sync.Mutex
@@ -1618,6 +1635,9 @@ func (p *dashPull) run(ctx context.Context) error {
 		lead := ds.line(p.slots[0])
 		if pos == unset {
 			pos = p.startPos(lead)
+			if p.resumed && ds.resumeFrom(lead, nextPiece(lead, pos)) {
+				lead = ds.line(p.slots[0])
+			}
 		}
 		i := nextPiece(lead, pos)
 		if i >= len(lead) {
@@ -1657,6 +1677,9 @@ func (p *dashPull) run(ctx context.Context) error {
 			p.h.margin.ahead(moveJump, jump-pc.start)
 			pos = jump
 			continue
+		}
+		if ctx.Err() != nil {
+			return nil // the pull ends (a reconnect): its downloads cancelled are not the buffer's health
 		}
 		// buffer health, measured as the piece leaves (the low point of the cycle): what is ready behind it
 		st := p.observe(ds.line(p.slots[0]), pc, win, prebuf)

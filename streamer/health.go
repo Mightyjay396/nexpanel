@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
+	"log"
 	"math"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -193,10 +196,13 @@ func (p *dashPull) observe(lead []piece, pc piece, win, prebuf time.Duration) bh
 	// older missing before it); the buffer is full when all but that is ready
 	contiguous, tail := true, true
 	var arriving time.Duration
+	miss, had := "", ""
 	v.readyEnd = lead[i].start
 	ds.mu.Lock()
+	gen := ds.gen
 	for n := i; n < len(lead) && n < i+aheadMax && lead[n].start < horizon; n++ {
 		st, b, at := ds.readyLocked(lead[n])
+		vst := st
 		for k := 1; k < len(p.slots); k++ {
 			for al := lines[k]; next[k] < len(al) && al[next[k]].start < lead[n].end; next[k]++ {
 				ast, ab, aat := ds.readyLocked(al[next[k]])
@@ -212,6 +218,7 @@ func (p *dashPull) observe(lead []piece, pc piece, win, prebuf time.Duration) bh
 			if contiguous {
 				v.ready += dur
 				v.readyEnd, v.readyB = lead[n].end, v.readyB+b
+				had = repLabel(lead[n].rep)
 			} else {
 				tail = false
 			}
@@ -222,6 +229,13 @@ func (p *dashPull) observe(lead []piece, pc piece, win, prebuf time.Duration) bh
 		case segFailed:
 			v.missing++
 			tail = false
+		}
+		if contiguous {
+			what := repLabel(lead[n].rep)
+			if vst == segReady {
+				what = "audio"
+			}
+			miss = what + " " + [...]string{"not asked yet", "failed", "downloading"}[st]
 		}
 		contiguous = false
 		if tail {
@@ -239,7 +253,21 @@ func (p *dashPull) observe(lead []piece, pc piece, win, prebuf time.Duration) bh
 	if p95, ok := ds.lat.p95(); ok {
 		v.slow = p95 > 3*v.sd/4
 	}
+	prev, prevAt := time.Duration(hl.readyMs.Load())*time.Millisecond, hl.lastAt()
 	st := hl.update(v, now)
+	sw := ds.abrSwitches.Load()
+	jumped := p.observed && time.Duration(lead[i].start-p.obsPos)*time.Second/90000 > now.Sub(prevAt)+2*v.sd // the output moved on past it
+	if prevAt.IsZero() || jumped || now.Sub(p.fellLog) < time.Minute || ds.ctx.Err() != nil {
+	} else if why := fellWhy(prev, v.ready, now.Sub(prevAt), v.sd, !p.observed, sw != p.obsSw, gen != p.obsGen); why != "" {
+		p.fellLog = now
+		m := why + ": first missing " + miss
+		if had != "" {
+			m += ", the ready ones " + had
+		}
+		log.Printf("stream %d: %s", p.h.id, m)
+		streamEvent(p.h.id, "warning", m)
+	}
+	p.observed, p.obsSw, p.obsGen, p.obsPos = true, sw, gen, lead[i].start
 	if cfg().LatencyProfile == "auto" {
 		autoFor(p.h.id).note(st, now)
 	}
@@ -329,4 +357,44 @@ func tteS(ms int64) float64 {
 		return -1
 	}
 	return float64(ms/100) / 10
+}
+
+// lastAt: when the last measure was made (pull goroutine)
+func (h *health) lastAt() time.Time {
+	if h.ns == 0 {
+		return time.Time{}
+	}
+	return h.samples[(h.ns-1)%len(h.samples)].at
+}
+
+// fellWhy: the ready media fell faster than it plays (by more than the time gone plus 2 segments, 4 s at least), and
+// what changed since the last measure; "" when it did not. A buffer emptied at once, not by the clock, is told with it
+func fellWhy(prev, ready, el, sd time.Duration, newConn, newQuality, newManifest bool) string {
+	if drop := prev - ready; drop < 4*time.Second || drop <= el+2*sd {
+		return ""
+	}
+	var c []string
+	if newConn {
+		c = append(c, "new connection to the source")
+	}
+	if newQuality {
+		c = append(c, "quality changed")
+	}
+	if newManifest {
+		c = append(c, "new manifest")
+	}
+	if len(c) == 0 {
+		c = append(c, "nothing else changed")
+	}
+	return fmt.Sprintf("ready buffer fell from %.1f s to %.1f s in %.1f s, faster than it plays (%s)", prev.Seconds(), ready.Seconds(), el.Seconds(), strings.Join(c, ", "))
+}
+
+func repLabel(r *dashRep) string {
+	if r == nil {
+		return "?"
+	}
+	if r.height > 0 {
+		return qLabel(r)
+	}
+	return r.id
 }
