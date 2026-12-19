@@ -33,13 +33,13 @@ func panelEvents(t *testing.T) func() []string {
 
 func TestFellWhy(t *testing.T) {
 	s := time.Second
-	if m := fellWhy(30*s, 26*s, 2*s, 2*s, false, false, false); m != "" {
+	if m := fellWhy(30*s, 26*s, 2*s, 2*s, nil); m != "" {
 		t.Fatalf("fell with the clock: %q", m)
 	}
-	if m := fellWhy(16*s, 0, 2*s, 2*s, false, true, false); !strings.Contains(m, "16.0 s to 0.0 s in 2.0 s") || !strings.Contains(m, "(quality changed)") {
+	if m := fellWhy(16*s, 0, 2*s, 2*s, map[string]bool{"quality changed": true}); !strings.Contains(m, "16.0 s to 0.0 s in 2.0 s") || !strings.Contains(m, "(quality changed)") {
 		t.Fatalf("16 s gone in 2 s after a switch: %q", m)
 	}
-	if m := fellWhy(21*s, 2*s, 1*s, 2*s, true, false, true); !strings.Contains(m, "(new connection to the source, new manifest)") {
+	if m := fellWhy(21*s, 2*s, 1*s, 2*s, map[string]bool{"new connection to the source": true, "new manifest": true, "quality changed": false}); !strings.Contains(m, "(new connection to the source, new manifest)") {
 		t.Fatalf("at a reconnect: %q", m)
 	}
 }

@@ -559,6 +559,8 @@ type dashSession struct {
 	st       dashStats
 	refused  map[float64]time.Time        // ad breaks (period start) the ad server refuses: the programme under them plays
 	fillReal map[string]map[int64]dashSeg // programme segments under those breaks, on their real time (by init, number)
+	refusals int                          // ad breaks refused so far, under mu (buffer health tells what changed)
+	refits   int                          // programme under a break moved to its real time so far, under mu
 	// adaptive quality (abr.go)
 	steps       []qStep // d.mu
 	vqPrev      string  // d.mu: the video quality before the last setVideo, played up to vqFrom (90 kHz)

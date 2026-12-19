@@ -199,7 +199,7 @@ func (p *dashPull) observe(lead []piece, pc piece, win, prebuf time.Duration) bh
 	miss, had := "", ""
 	v.readyEnd = lead[i].start
 	ds.mu.Lock()
-	gen := ds.gen
+	gen, refusals, refits := ds.gen, ds.refusals, ds.refits
 	for n := i; n < len(lead) && n < i+aheadMax && lead[n].start < horizon; n++ {
 		st, b, at := ds.readyLocked(lead[n])
 		vst := st
@@ -236,6 +236,9 @@ func (p *dashPull) observe(lead []piece, pc piece, win, prebuf time.Duration) bh
 				what = "audio"
 			}
 			miss = what + " " + [...]string{"not asked yet", "failed", "downloading"}[st]
+			if lead[n].fill {
+				miss += " (the programme under an ad break)"
+			}
 		}
 		contiguous = false
 		if tail {
@@ -258,7 +261,10 @@ func (p *dashPull) observe(lead []piece, pc piece, win, prebuf time.Duration) bh
 	sw := ds.abrSwitches.Load()
 	jumped := p.observed && time.Duration(lead[i].start-p.obsPos)*time.Second/90000 > now.Sub(prevAt)+2*v.sd // the output moved on past it
 	if prevAt.IsZero() || jumped || now.Sub(p.fellLog) < time.Minute || ds.ctx.Err() != nil {
-	} else if why := fellWhy(prev, v.ready, now.Sub(prevAt), v.sd, !p.observed, sw != p.obsSw, gen != p.obsGen); why != "" {
+	} else if why := fellWhy(prev, v.ready, now.Sub(prevAt), v.sd, map[string]bool{
+		"new connection to the source": !p.observed, "quality changed": sw != p.obsSw, "new manifest": gen != p.obsGen,
+		"ad break refused": refusals != p.obsRefusals, "the programme under an ad break moved to its real time": refits != p.obsRefits,
+	}); why != "" {
 		p.fellLog = now
 		m := why + ": first missing " + miss
 		if had != "" {
@@ -267,7 +273,7 @@ func (p *dashPull) observe(lead []piece, pc piece, win, prebuf time.Duration) bh
 		log.Printf("stream %d: %s", p.h.id, m)
 		streamEvent(p.h.id, "warning", m)
 	}
-	p.observed, p.obsSw, p.obsGen, p.obsPos = true, sw, gen, lead[i].start
+	p.observed, p.obsSw, p.obsGen, p.obsPos, p.obsRefusals, p.obsRefits = true, sw, gen, lead[i].start, refusals, refits
 	if cfg().LatencyProfile == "auto" {
 		autoFor(p.h.id).note(st, now)
 	}
@@ -369,19 +375,15 @@ func (h *health) lastAt() time.Time {
 
 // fellWhy: the ready media fell faster than it plays (by more than the time gone plus 2 segments, 4 s at least), and
 // what changed since the last measure; "" when it did not. A buffer emptied at once, not by the clock, is told with it
-func fellWhy(prev, ready, el, sd time.Duration, newConn, newQuality, newManifest bool) string {
+func fellWhy(prev, ready, el, sd time.Duration, changed map[string]bool) string {
 	if drop := prev - ready; drop < 4*time.Second || drop <= el+2*sd {
 		return ""
 	}
 	var c []string
-	if newConn {
-		c = append(c, "new connection to the source")
-	}
-	if newQuality {
-		c = append(c, "quality changed")
-	}
-	if newManifest {
-		c = append(c, "new manifest")
+	for _, k := range []string{"new connection to the source", "quality changed", "new manifest", "ad break refused", "the programme under an ad break moved to its real time"} {
+		if changed[k] {
+			c = append(c, k)
+		}
 	}
 	if len(c) == 0 {
 		c = append(c, "nothing else changed")

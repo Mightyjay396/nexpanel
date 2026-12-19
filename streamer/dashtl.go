@@ -285,9 +285,9 @@ func (d *dashSession) line(s slot) []piece {
 // on the content server, numbered on (as XC VM plays it): the programme's representation (most time listed) goes
 // on over the break with its init, keys and tracks, so nothing switches for the viewers. Called with d.mu held.
 func (d *dashSession) under(s slot, pi int, pst, end int64) *dashRep {
-	tot := map[string]int64{}
-	for _, p := range d.periods {
-		if r := d.pick(p.reps, s); r != nil && r.ts > 0 {
+	tot := map[string]int64{} // outside this break: a long break may list more time than the programme around it
+	for j, p := range d.periods {
+		if r := d.pick(p.reps, s); j != pi && r != nil && r.ts > 0 {
 			for _, sg := range r.segs {
 				tot[r.initKey()] += to90k(sg.d, r.ts)
 			}
@@ -395,6 +395,7 @@ func (d *dashSession) learnFill(r *dashRep, sg dashSeg) {
 		d.fillReal[r.initKey()] = m
 	}
 	m[sg.num] = sg
+	d.refits++
 	clear(d.lines)
 }
 
@@ -487,6 +488,7 @@ func (d *dashSession) markRefused(r *dashRep) bool {
 		}
 	}
 	d.refused[p.start] = time.Now()
+	d.refusals++
 	clear(d.lines)
 	return true
 }
@@ -1488,11 +1490,12 @@ type dashPull struct {
 	abrOne  bool
 	abrFell bool // the last change went down
 	// a ready buffer falling faster than it plays (health.go fellWhy): what this pull saw at its last measure
-	observed bool
-	obsSw    int64
-	obsGen   int
-	obsPos   int64
-	fellLog  time.Time
+	observed               bool
+	obsSw                  int64
+	obsGen                 int
+	obsPos                 int64
+	obsRefusals, obsRefits int
+	fellLog                time.Time
 	// the lead piece being sent and the read-ahead window, for topUp (another goroutine); aheadMu: one ahead at a time
 	curPos, curWin atomic.Int64
 	aheadMu        sync.Mutex
@@ -2211,11 +2214,46 @@ func (p *dashPull) ahead(lead []piece, i int, win time.Duration, stopAt int64) {
 		}
 		in := time.Duration(lead[n].start-lead[i].start) * time.Millisecond / 90 // plays in (90 kHz clock)
 		p.ds.warm(lead[n], budget, in)
+		p.underAhead(lead, n, budget, in)
 		for k := 1; k < len(p.slots); k++ {
 			for al := lines[k]; next[k] < len(al) && al[next[k]].start < lead[n].end; next[k]++ {
 				p.ds.warm(al[next[k]], budget, in)
+				p.underAhead(al, next[k], budget, in)
 			}
 		}
+	}
+}
+
+// underAhead: the programme under a refused break goes on its real time as soon as a segment of it is downloaded,
+// not when it plays: its segments may be shorter than computed (cut at the splice, 1.93 s ones), so the break lists
+// more of them then. The segment after the last one computed is downloaded with the break: once the time is
+// learned it is in the break, else the buffer falls at once down to the end of the break while it comes
+func (p *dashPull) underAhead(l []piece, n int, budget, in time.Duration) {
+	pc := l[n]
+	if !pc.fill || pc.seg.rng != "" {
+		return
+	}
+	if n+1 == len(l) || !l[n+1].fill {
+		nx := pc
+		nx.seg = dashSeg{t: pc.seg.t + pc.seg.d, d: pc.seg.d, num: pc.seg.num + 1}
+		nx.start, nx.end = pc.end, pc.end+(pc.end-pc.start)
+		p.ds.warm(nx, budget, in+time.Duration(pc.end-pc.start)*time.Millisecond/90)
+	}
+	if p.ds.state(pc) != segReady {
+		return
+	}
+	tracks, err := p.ds.initTracks(p.ds.ctx, pc.rep)
+	if err != nil {
+		return
+	}
+	p.ds.mu.Lock()
+	e := p.ds.cache[pc.rep.segKey(pc.seg)]
+	p.ds.mu.Unlock()
+	if e == nil {
+		return
+	}
+	if tr, ss, err := e.decode(tracks, p.ds.keys); err == nil {
+		p.realFill(pc, tr, ss)
 	}
 }
 

@@ -146,14 +146,29 @@ type ssaiSrc struct {
 	// a tunnel that resets: the programme's requests get their connection closed from resetFrom until resetTo
 	resetFrom, resetTo float64
 	again              float64 // > 0: the same ad break (the same files) again this long after the first one
+	drift              float64 // splice mode: the programme's segments after the splice are this long (s), not 1 s
 }
 
 // spliceT: start (s) of programme segment n in splice mode: 1 s segments, the one at the break start 0.4 s long
 func (s *ssaiSrc) spliceT(n int64) float64 {
-	if a := int64(s.adFrom); n > a {
+	if a := int64(s.adFrom); n > a && s.drift > 0 {
+		return float64(a) + 0.4 + float64(n-a-1)*s.drift
+	} else if n > a {
 		return float64(n) - 0.6
 	}
 	return float64(n)
+}
+
+// backAt: where the programme comes back after the break in splice mode: where its next segment starts
+func (s *ssaiSrc) backAt() float64 {
+	n := int64(s.adTo)
+	for s.spliceT(n) < s.adTo {
+		n++
+	}
+	for s.spliceT(n-1) >= s.adTo {
+		n--
+	}
+	return s.spliceT(n)
 }
 
 // spliceTimeline: the numbered programme segments fully inside [from, to) and published by now
@@ -233,7 +248,7 @@ func (s *ssaiSrc) mpd() string {
 	if now >= s.adTo {
 		switch {
 		case s.splice:
-			content("c2", s.spliceT(int64(s.adTo)+1), 1e9) // the programme comes back where its next segment starts
+			content("c2", s.backAt(), 1e9) // the programme comes back where its next segment starts
 		case s.again > 0 && now >= a2:
 			content("c2", s.adTo, a2)
 		default:
@@ -871,5 +886,98 @@ func TestDashAdServedTwice(t *testing.T) {
 	}
 	if v1 != 1 || a1 != 1 || len(fell) > 0 || rb > 0 {
 		t.Fatal("the second break lost what the first one downloaded")
+	}
+}
+
+// a refused ad break longer than the programme the manifest still lists around it (the break as it plays, a 30 s
+// window): the programme under it was looked for in the representation listing the most time, the ad itself, so the
+// break was held as a frozen picture until the programme came back instead of playing the programme under it
+func TestDashDeadAdLong(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-60 * time.Second), adFrom: 63, adTo: 79, hits: map[string]int{}, down: "/ad/", initOK: true}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	events := panelEvents(t)
+	testSettings(t, func(s *Settings) { s.DashDelay, s.Prebuffer = 26, 4 })
+	h := testHub()
+	h.id = 9895
+	c := Content{ID: 9895, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.pullDASH(ctx, c.Sources[0], "", &c, func() {}) }()
+	for s.now() < 112 && float64(h.dashPos.Load())/90000 < s.adTo+2 {
+		time.Sleep(250 * time.Millisecond)
+	}
+	st := h.dash.Load().stats()
+	cancel()
+	<-done
+	var held []string
+	for _, e := range events() {
+		if strings.Contains(e, "ad break unavailable") || strings.Contains(e, "faster than it plays") {
+			held = append(held, e)
+		}
+	}
+	t.Logf("output at %.1f s (break %.0f-%.0f s), stats filled %v held %v, events %v", float64(h.dashPos.Load())/90000, s.adFrom, s.adTo, st["filled"], st["held"], held)
+	if st["filled"].(int64) == 0 || st["held"].(int64) != 0 || len(held) > 0 {
+		t.Fatal("want the programme under the break, not a frozen picture")
+	}
+}
+
+// the programme under a refused break on shorter segments than its usual ones (cut at the splice, 1.93 s ones): their
+// real time, learned when each played, made the break list more segments, not downloaded yet, so the buffer fell at
+// once down to the end of the break while they came (seen a few times an hour on such channels: 47 s ready to
+// 3-30 s). They go on their real time as soon as they are downloaded, and the one after the break's last is asked
+func TestDashDeadAdSpliceLong(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-60 * time.Second), adFrom: 63, adTo: 79, hits: map[string]int{}, down: "/ad/", initOK: true, splice: true, drift: 0.9}
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// the segments the break lists once its real time is known come slowly, like from a busy CDN
+		if p := r.URL.Path; p == "/n/v/80.m4s" || p == "/n/v/81.m4s" {
+			mu.Lock()
+			first := !asked[p]
+			asked[p] = true
+			mu.Unlock()
+			if first {
+				time.Sleep(2 * time.Second)
+			}
+		}
+		s.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	events := panelEvents(t)
+	testSettings(t, func(s *Settings) { s.DashDelay, s.Prebuffer = 26, 4 })
+	h := testHub()
+	h.id = 9896
+	c := Content{ID: 9896, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.pullDASH(ctx, c.Sources[0], "", &c, func() {}) }()
+	back := s.backAt()
+	for s.now() < 115 && float64(h.dashPos.Load())/90000 < back+2 {
+		time.Sleep(250 * time.Millisecond)
+	}
+	st := h.dash.Load().stats()
+	rb := h.margin.moves[moveRebuffer].Load() + h.margin.moves[moveHole].Load()
+	cancel()
+	<-done
+	var bad []string
+	for _, e := range events() {
+		if strings.Contains(e, "ad break unavailable") || strings.Contains(e, "faster than it plays") {
+			bad = append(bad, e)
+		}
+	}
+	s.mu.Lock()
+	h80, h81 := s.hits["/n/v/80.m4s"], s.hits["/n/v/81.m4s"]
+	s.mu.Unlock()
+	t.Logf("output at %.1f s (break %.0f-%.1f s), filled %v held %v, output dry %.1f s, segments 80/81 asked %d/%d, events %v",
+		float64(h.dashPos.Load())/90000, s.adFrom, back, st["filled"], st["held"], float64(rb)/90000, h80, h81, bad)
+	if float64(h.dashPos.Load())/90000 < back || st["filled"].(int64) == 0 || st["held"].(int64) != 0 || len(bad) > 0 || rb > 0 {
+		t.Fatal("want the programme under the break with its buffer whole")
 	}
 }

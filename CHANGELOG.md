@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.23
+
+### Fixed
+- **A refused ad break longer than the programme still listed around it no longer freezes the picture** (DASH,
+  SSAI): the programme under the break was looked for in the representation listing the most time in the manifest,
+  which during a long break is the ad itself, so the whole break was held as a frozen picture and silence until the
+  programme came back. The programme is now the one listed outside the break, and plays under it.
+- **The programme under a refused ad break no longer empties the buffer when it goes on its real time** (DASH,
+  SSAI): its segments may be shorter than the usual ones (cut at the splice, 1.93 s ones), which was learned only as
+  each one played; the break then listed more segments, not downloaded yet, and the buffer fell at once down to the
+  end of the break while they came (seen a few times an hour on such channels: 47 s ready to 3-30 s). A segment of
+  it goes on its real time as soon as it is downloaded, and the one after the break's last is downloaded with it.
+
+### Added
+- The ready-buffer alert also tells an ad break refused ahead and the programme under a break moved to its real
+  time, and when the first segment missing is the programme under an ad break.
+
 ## 1.6.22
 
 ### Fixed
