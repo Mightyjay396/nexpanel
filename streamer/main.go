@@ -322,9 +322,14 @@ func edge(panel http.Handler) http.Handler {
 		}
 		p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		defer wafAfter(w, r, ip, p)
-		// like XUI: web players on another site (the panel's preview on the panel's own domain) may read streams, redirects included
-		if streamPath[p[0]] || p[0] == "hlsd" || (len(p) == 3 && !reserved[p[0]]) {
+		// like XUI: web players on another site (the panel's preview on the panel's own domain) may read streams, redirects
+		// included, and TV apps in a WebView (SmartOne on Fire TV, Tizen, webOS) the Xtream API, the M3U and the XMLTV
+		if streamPath[p[0]] || p[0] == "hlsd" || (len(p) == 3 && !reserved[p[0]]) || apiCORS[p[0]] {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
+			if r.Method == http.MethodOptions {
+				preflight(w, r)
+				return
+			}
 		}
 		// SSL turned off for this server, like XC VM: an HTTPS request is sent to the same address over HTTP
 		if r.TLS != nil && !linkConn(r) && p[0] != "internal" && p[0] != "ctrl" && sslOff() {
@@ -412,6 +417,22 @@ var reserved = map[string]bool{"api": true, "assets": true, "internal": true, "l
 	"images": true,
 	// the modules' app API (modapp.go)
 	"module_api": true}
+
+// the Xtream API, the M3U and the XMLTV (account in the query or in the path) read from a web page or a WebView
+var apiCORS = map[string]bool{"player_api.php": true, "panel_api.php": true, "get.php": true, "xmltv.php": true,
+	"player_api": true, "playlist": true, "epg": true}
+
+// preflight answers a browser asking before a cross-site request (a WebView sending a header of its own)
+func preflight(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
+	if a := r.Header.Get("Access-Control-Request-Headers"); a != "" {
+		h.Set("Access-Control-Allow-Headers", a) // older TV WebViews do not know "*"
+		h.Add("Vary", "Access-Control-Request-Headers")
+	}
+	h.Set("Access-Control-Max-Age", "86400")
+	w.WriteHeader(http.StatusNoContent)
+}
 
 // paths a load balancer serves itself (everything else goes to the main panel)
 var streamPath = map[string]bool{"nexstatus": true, "nexvideo": true, "live": true, "movie": true, "series": true, "hls": true, "timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true}

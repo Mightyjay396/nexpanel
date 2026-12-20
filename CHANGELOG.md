@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.24
+
+### Fixed
+- **TV apps in a WebView read the Xtream API, the M3U and the XMLTV** (SmartOne IPTV on Fire TV, Tizen, webOS and
+  other HTML5 players): `/player_api.php`, `/panel_api.php`, `/get.php`, `/xmltv.php` and the account-in-path
+  `/player_api/U/P`, `/playlist/U/P`, `/epg/U/P` now send `Access-Control-Allow-Origin: *` like `/live/...` and
+  `/images/...` already did, the redirect of a load balancer to the main server included, and a browser's preflight
+  (`OPTIONS`) is answered `204` with the methods and headers allowed instead of a redirect it cannot follow. Without
+  it the WebView dropped the `200` ("Playlist returned the error: error"). The panel's own API stays closed to other
+  sites.
+
 ## 1.6.23
 
 ### Fixed
