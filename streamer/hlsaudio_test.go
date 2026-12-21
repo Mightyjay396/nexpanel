@@ -203,6 +203,8 @@ func TestHLSAudioVideoWithSound(t *testing.T) {
 
 // the whole input: master -> video variant without sound + its audio rendition, merged in the channel's output
 func TestPullHLSSeparateAudio(t *testing.T) {
+	off := false
+	testSettings(t, func(s *Settings) { s.HLSNative = &off }) // the merge checked here, all at once
 	const t0 = int64(900000)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/master.m3u8", func(w http.ResponseWriter, r *http.Request) {

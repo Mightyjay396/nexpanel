@@ -39,6 +39,8 @@
   HLS output, on-demand start / stop.
 - `dash.go`, `dashhls.go`, `mp4.go`, `cenc.go`, `tsmux.go`: native DASH / fMP4 / ClearKey to TS and HLS.
 - `hlsaudio.go`: HLS sources whose sound is a separate audio playlist, merged into the video by timestamp.
+- `hlspace.go`: HLS sources read at the pace they play (about a segment and a half held back, a late segment made up
+  at 1.5x), so viewers, restreamers and child servers get a steady stream instead of a segment at once then nothing.
 - `vod.go`, `timeshift.go`, `archive.go`, `record.go`, `playlist.go`, `audio.go`: VOD with range requests, catch-up,
   recordings, created channels, radios.
 - `sync.go`, `replica.go`: panel link, local copy and local authorization on load balancers.

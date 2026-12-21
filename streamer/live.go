@@ -210,10 +210,11 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 	}
 	buf := getBuf(188 * 700)
 	defer putBuf(buf)
-	// server tree: while the channel plays here, a child server gets a null packet each second without data; it counts
-	// its stall time only once this server no longer has the channel either
+	// server tree and restreamer lines: while the channel plays here, a null packet each second without data (an HLS
+	// source with long segments writes nothing between two): a child server counts its stall time only once this server
+	// no longer has the channel either, another panel or proxy pulling the line does not drop it as dead
 	var keep func() error
-	if t != nil && t.relay {
+	if t != nil && (t.relay || t.c != nil && t.c.rs) {
 		keep = func() error {
 			if h.status() != "online" {
 				return nil

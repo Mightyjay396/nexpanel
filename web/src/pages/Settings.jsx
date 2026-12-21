@@ -74,6 +74,7 @@ const SECTIONS = {
       N("client_prebuffer_s", "Prebuffer (seconds)", "Video already buffered sent to a new viewer so the channel starts instantly. 0 = start at the latest keyframe."),
       N("hls_segment_s", "HLS segment length (seconds)"),
       N("hls_list_size", "HLS playlist size (segments)", "3 to 30"),
+      T("hls_read_native", "Read HLS sources in real time", "Like XC VM's \"Read native\" for HLS: a channel whose source is HLS (.m3u8) sends each segment at the pace it plays, about 1.5 segments behind the source, instead of all at once then nothing until the next one. Viewers, restreamers and child servers get a steady stream (a restreamer or a child server no longer drops a channel with long segments); what comes late goes out at 1.5x. DASH and MPEG-TS sources are not affected. Off: segments go out as soon as they are downloaded. Applies when a channel starts or reconnects"),
       { key: "abr_apps", label: "Apps that get every quality", type: "textarea", hint: "One per line, a part of the app's user agent (any case), e.g. MyApp/. On the channels with \"Every quality for apps\" on (Live streams > Edit > Map), a line watching from one of these apps gets every quality of the source in the HLS link (.m3u8) and the app's player picks the quality to its connection (adaptive bitrate). Other apps, and the MPEG-TS link, keep one quality. Empty = none." },
     ]],
     ["Load balancing", [

@@ -3,6 +3,20 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.25
+
+### Fixed
+- **HLS sources are read at the pace they play, like XC VM's "read native"** (restreamers, child servers, MPEG-TS
+  and HLS viewers): a downloaded segment used to go out at once, then nothing until the next one (10 s segments:
+  7 to 18 s without a byte), and a restreamer or a child server with little buffer took the channel for down and
+  reconnected every 15 to 40 s. Now about a segment and a half is held back and the picture goes out at its own
+  speed; a segment that comes late is made up at 1.5x (like `-readrate_catchup 1.5`), more than one segment late is
+  let go instead of adding delay, and the start still sends the viewers' prebuffer at once. What is held goes out
+  at once when the source is changed or the channel stops. DASH / ClearKey (already paced) and MPEG-TS sources are
+  not changed. When a source is really late, a restreamer line now also gets the null packet each second a child
+  server already got while the channel is up (it stops when the channel is down, for its backup to take over).
+  Setting "Read HLS sources in real time" (Settings > Streaming, on by default).
+
 ## 1.6.24
 
 ### Fixed

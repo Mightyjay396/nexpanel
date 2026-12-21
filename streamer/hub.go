@@ -99,11 +99,12 @@ type Hub struct {
 	tracks     atomic.Value
 	lastUse    atomic.Int64
 	lastData   atomic.Int64
-	inAt       atomic.Int64 // unix ms: when media bytes last came from the source (backup.go)
-	hlsAt      hlsResume    // where the last HLS pull stopped (the pull's goroutine only)
-	dueAt      atomic.Int64 // unix ms: when the next media is due (HLS: a segment after the last one; backup.go)
-	hlsTarget  atomic.Int64 // an HLS source's segment duration (s): its data comes a segment at a time
-	playsUntil atomic.Int64 // unix ms: a DASH output goes out a prebuffer ahead, the viewers have picture until then
+	inAt       atomic.Int64             // unix ms: when media bytes last came from the source (backup.go)
+	hlsAt      hlsResume                // where the last HLS pull stopped (the pull's goroutine only)
+	dueAt      atomic.Int64             // unix ms: when the next media is due (HLS: a segment after the last one; backup.go)
+	hlsTarget  atomic.Int64             // an HLS source's segment duration (s): its data comes a segment at a time
+	pace       atomic.Pointer[hlsPacer] // an HLS source read at native speed (hlspace.go)
+	playsUntil atomic.Int64             // unix ms: a DASH output goes out a prebuffer ahead, the viewers have picture until then
 	bytesIn    atomic.Int64
 	started    time.Time
 	srcIdx     int
@@ -482,6 +483,10 @@ func (h *Hub) stats(hls int) map[string]any {
 	if q := h.qrel.Load(); q != nil {
 		m["app_qualities"] = q.inUse()
 		mem["app_relay"] = q.bytes()
+	}
+	if p := h.pace.Load(); p != nil {
+		m["hls_native"] = p.stats()
+		mem["hls_native"] = p.bytes.Load()
 	}
 	if ds := h.dash.Load(); ds != nil {
 		m["dash"] = ds.stats()
@@ -1479,7 +1484,14 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 	first := true
 	refused := 0
 	stall := time.Duration(cfg().StallTimeout) * time.Second
-	pendDisc := false // a discontinuity of the source not passed on yet (its segment lost)
+	pendDisc := false  // a discontinuity of the source not passed on yet (its segment lost)
+	var pace *hlsPacer // native speed (hlspace.go), made with the first playlist; what it holds goes out when the pull ends
+	defer func() {
+		if pace != nil {
+			pace.close()
+			h.pace.Store(nil)
+		}
+	}()
 	// switchTo: adaptive quality's quality j, from the next segment number of its playlist on
 	switchTo := func(j, pending int) bool {
 		u := abr.vars[j].uri
@@ -1509,8 +1521,39 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			lastSeq = -1 // the provider restarted its numbering, or a reconnect far behind: carry on from its live edge
 		}
 		if lastSeq < 0 && len(segs) > 3 {
-			seq += int64(len(segs) - 3)
-			segs = segs[len(segs)-3:]
+			// from the live edge: 3 segments like the players; read at native speed, enough more for the prebuffer to go
+			// out at once on top of the reserve held back (like ffmpeg, which starts further back with -re)
+			k := 3
+			if pace == nil && cfg().hlsNative() {
+				want, got := paceReserve(target)+float64(max(cfg().Prebuffer, cfg().RsPrebuffer)), 0.0
+				for k = 0; k < len(segs) && (k < 3 || got < want); k++ {
+					d := segs[len(segs)-1-k].dur
+					if d <= 0 {
+						d = float64(target)
+					}
+					got += d
+				}
+			}
+			seq += int64(len(segs) - k)
+			segs = segs[len(segs)-k:]
+		}
+		if pace == nil && cfg().hlsNative() {
+			// what this first playlist brings beyond the reserve goes out at once (a quick start); a short playlist
+			// still gives the viewers' prebuffer, keeping a segment and 1 s back
+			total := 0.0
+			for i, s := range segs {
+				if seq+int64(i) > lastSeq {
+					d := s.dur
+					if d <= 0 {
+						d = float64(target)
+					}
+					total += d
+				}
+			}
+			st := cfg()
+			burst := max(total-paceReserve(target), min(float64(max(st.Prebuffer, st.RsPrebuffer)), total-float64(target)-1), 0)
+			pace = h.hubPacer(target, burst)
+			h.pace.Store(pace)
 		}
 		switched := false
 		for i, s := range segs {
@@ -1670,15 +1713,18 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 					defer h.qrel.Store(nil)
 				}
 			}
-			if pendDisc {
-				// the source's next timeline: a new output segment, marked (a new pull is marked already); with a logo
-				// the encoder's timestamps decide (the segmenter sees a jump)
-				if !first && h.logo.Load() == nil {
+			// the source's next timeline: a new output segment, marked (a new pull is marked already); with a logo the
+			// encoder's timestamps decide (the segmenter sees a jump)
+			disc := pendDisc && !first
+			pendDisc = false
+			if pace != nil {
+				pace.push(data, sdur, disc)
+			} else {
+				if disc && h.logo.Load() == nil {
 					h.seg.discontinuity()
 				}
-				pendDisc = false
+				h.feed(data)
 			}
-			h.feed(data)
 			lastSeq, lastNew = n, time.Now()
 			h.dueAt.Store(lastNew.Add(sdur).UnixMilli()) // the next segment comes about a segment later
 			if first {

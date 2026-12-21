@@ -29,7 +29,9 @@
                       %% 1.6.4: Logs > Client logs (0: the servers send no refused attempts)
                       <<"keep_client_logs_days">>,
                       %% 1.6.5: the apps (user agent) getting every quality of the channels giving apps every quality
-                      <<"abr_apps">>]).
+                      <<"abr_apps">>,
+                      %% 1.6.25: HLS sources read at the pace they play, like XC VM's read native for HLS
+                      <<"hls_read_native">>]).
 
 engine_keys() -> ?ENGINE_KEYS.
 

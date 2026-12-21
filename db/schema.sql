@@ -1542,3 +1542,5 @@ CREATE TABLE IF NOT EXISTS panel_log (
 );
 CREATE INDEX IF NOT EXISTS panel_log_created_idx ON panel_log(created_at DESC);
 DELETE FROM panel_log WHERE created_at < now() - interval '14 days';
+-- 1.6.25: HLS sources read at the pace they play (XC VM "Force Read Native on for all HLS streams"), on by default
+INSERT INTO settings(key, value) VALUES ('hls_read_native', 'true') ON CONFLICT (key) DO NOTHING;
