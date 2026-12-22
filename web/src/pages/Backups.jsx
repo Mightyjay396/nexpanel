@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Archive, Download, FileUp, RotateCcw, Trash2 } from "lucide-react";
 import { api, auth, fmt } from "../api";
 import { DB_BACKUP, uploadBackup } from "./importUpload";
+import { BackupCopies, copiedOn } from "./BackupCopies";
 import { Button, Card, Confirm, Field, IconBtn, Input, PageHead, useToast } from "../ui";
 
 async function download(name) {
@@ -84,6 +85,13 @@ export default function Backups() {
   const [ask, setAsk] = useState(null);
   const load = () => api("/admin/backups").then(setD).catch((e) => toast(e.message, "err"));
   useEffect(() => { load(); }, []);
+  // while copies are being sent, their progress
+  useEffect(() => {
+    if (!d?.copy?.running) return undefined;
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [d?.copy?.running]);
+  const total = d?.copy?.enabled ? d.copy.servers.length : 0;
   const now = async () => {
     setBusy(true);
     try { await api("/admin/backups", { method: "POST", body: {} }); toast("Backup done"); load(); } catch (e) { toast(e.message, "err"); }
@@ -104,13 +112,15 @@ export default function Backups() {
       <Card className="p-4 space-y-4">
         {d && <Schedule d={d} reload={load} />}
         <Button variant="primary" icon={Archive} loading={busy} onClick={now} data-testid="backup-now-btn">Back up now</Button>
+        {d?.copy && <BackupCopies c={d.copy} keep={d.keep_days} reload={load} />}
         <Upload reload={load} />
       </Card>
       <Card className="divide-y divide-white/5" data-testid="backup-list">
         {d && !d.items.length && <div className="p-4 text-xs text-slate-500">No backup yet.</div>}
         {d?.items.map((b) => (
           <div key={b.name} className="flex items-center gap-3 p-3 text-xs" data-testid={`backup-row-${b.name}`}>
-            <span className="font-mono text-slate-200 flex-1 truncate">{b.name}{/-mod-([a-z0-9_]+)\.dump$/.test(b.name) && <span className="ml-2 font-sans text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300" data-testid={`backup-module-${b.name}`}>before module {b.name.match(/-mod-([a-z0-9_]+)\.dump$/)[1]}</span>}</span>
+            <span className="font-mono text-slate-200 flex-1 truncate">{b.name}{/-mod-([a-z0-9_]+)\.dump$/.test(b.name) && <span className="ml-2 font-sans text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300" data-testid={`backup-module-${b.name}`}>before module {b.name.match(/-mod-([a-z0-9_]+)\.dump$/)[1]}</span>}
+              {total > 0 && (() => { const n = copiedOn(d.copy, b.name); return <span title="Servers holding a copy of this backup" className={`ml-2 font-sans text-[10px] px-1.5 py-0.5 rounded ${n === total ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`} data-testid={`backup-copied-${b.name}`}>on {n}/{total} servers</span>; })()}</span>
             <span className="font-mono text-slate-400">{fmt.bytes(b.size)}</span>
             <IconBtn icon={Download} title="Download" onClick={() => download(b.name).catch((e) => toast(e.message, "err"))} data-testid={`backup-download-${b.name}`} />
             <IconBtn icon={RotateCcw} title="Restore" onClick={() => setAsk({ kind: "restore", name: b.name })} data-testid={`backup-restore-${b.name}`} />

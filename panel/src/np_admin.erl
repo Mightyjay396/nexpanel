@@ -466,7 +466,12 @@ handle(<<"POST">>, [<<"import">>, <<"start">>], Req, U) ->
     end;
 handle(<<"GET">>, [<<"backups">>], Req, _U) ->
     np_util:ok(Req, #{<<"items">> => np_dbbackup:list(), <<"hour">> => np_util:si(<<"backup_hour">>, 4), <<"keep_days">> => np_util:si(<<"backup_keep_days">>, 7),
-                      <<"per_day">> => length(np_dbbackup:hours()), <<"hours">> => np_dbbackup:hours()});
+                      <<"per_day">> => length(np_dbbackup:hours()), <<"hours">> => np_dbbackup:hours(), <<"copy">> => np_dbbackup:copies()});
+handle(<<"POST">>, [<<"backups">>, <<"copy">>], Req, U) ->
+    case np_dbbackup:copy_now() of
+        ok -> np_log:act(U, np_util:ip(Req), <<"backup_copy">>, <<"backups">>, 0, #{}), np_util:ok(Req, #{<<"ok">> => true});
+        {error, E} -> np_util:err(Req, 400, E)
+    end;
 handle(<<"POST">>, [<<"backups">>], Req, U) ->
     case np_dbbackup:create() of
         {ok, N} -> np_log:act(U, np_util:ip(Req), <<"backup">>, <<"backups">>, 0, #{name => N}), np_util:ok(Req, #{<<"name">> => N});

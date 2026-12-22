@@ -1,7 +1,7 @@
 -module(np_cluster).
 -export([lb_why/1, ports_sh/2, lb_ports/4, card_call/3, card_error/1, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
          install/4, join_new/1, join_http/2, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1, panel_port_ok/1,
-         action/2, main_action/1, main_action_status/0]).
+         action/2, main_action/1, main_action_status/0, backup_servers/0, backup_copy/3]).
 
 -define(KEYDIR, "/var/lib/nexpanel/ssh").
 -define(LB_CTRL, "127.0.0.1:25599").
@@ -1029,6 +1029,81 @@ update_cmd(Tmp, Sum) ->
     "if [ -f $B.prev ]; then cp -p $B.prev $B.new && mv -f $B.new $B; systemctl restart nexlb-stream; fi; echo NP_START_FAILED; exit 9; fi; fi".
 
 lb_ctrl_port() -> lists:last(string:split(?LB_CTRL, ":", trailing)).
+
+%% ---- Backups > Keep a copy on every server: the panel backups sent to each other server (root only), so a backup is
+%% not lost with the main server. Old copies are removed there like here (Keep days), only after the new ones are sent:
+%% a server keeps its last copies while the main server is down. Never touches the engine or its files. ----
+-define(BK_DIR, "/var/backups/nexpanel").
+-define(BK_MARGIN, 2147483648).
+
+backup_servers() -> np_db:rows("SELECT id, name, ip, ssh_port FROM servers WHERE id <> 1 AND enabled ORDER BY id", []).
+
+%% Files = [{Name, Path, Size, Mtime}] newest first -> #{ok, error, copies, sent, free_gb}
+backup_copy(#{<<"id">> := Id, <<"ip">> := Ip, <<"ssh_port">> := P}, Files, Keep) ->
+    case connect(Id, Ip, P, <<"root">>, undefined) of
+        {error, Why} -> bk_res(false, <<"SSH: ", (ssh_why(Ip, P, Why))/binary>>, [], 0, null);
+        {ok, Conn} ->
+            try bk_sync(Conn, Files, Keep)
+            catch throw:M -> bk_res(false, np_util:bin(M), [], 0, null);
+                  _:E -> bk_res(false, np_util:bin(E), [], 0, null)
+            after ssh:close(Conn)
+            end
+    end.
+
+bk_res(Ok, Err, Copies, Sent, Free) ->
+    #{<<"ok">> => Ok, <<"error">> => Err, <<"copies">> => Copies, <<"sent">> => Sent, <<"free_gb">> => Free}.
+
+bk_sync(Conn, Files, Keep) ->
+    {Have, Free} = bk_list(Conn, ""),
+    {Sent, Err} = bk_send_all([F || F = {N, _, _, _} <- Files, not lists:member(list_to_binary(N), Have)], Conn, Free, 0),
+    {Left, Free2} = bk_list(Conn, ["find . -maxdepth 1 -type f -name 'nexpanel-*.dump' -mmin +", integer_to_list(Keep * 1440), " -delete; "]),
+    bk_res(Err =:= <<>>, Err, Left, Sent, round(Free2 / 1048576 * 10) / 10).
+
+%% the copies there (newest first) and its free space in KB; a copy cut off before (.part) is removed
+bk_list(Conn, Before) ->
+    Cmd = lists:flatten(["umask 077; mkdir -p " ?BK_DIR " && chmod 700 " ?BK_DIR " && cd " ?BK_DIR " && rm -f .*.part && ", Before,
+                         "ls -1; df -Pk . | awk 'NR==2{print \"FREE \" $4}'"]),
+    case run(Conn, Cmd, 60000) of
+        {0, Out} ->
+            Ls = binary:split(Out, <<"\n">>, [global, trim_all]),
+            Free = hd([binary_to_integer(K) || <<"FREE ", K/binary>> <- Ls] ++ [0]),
+            {lists:reverse(lists:sort([L || L <- Ls, re:run(L, "^nexpanel-[0-9]{8}-[0-9]{6}(-mod-[a-z][a-z0-9_]{1,39})?\\.dump$") =/= nomatch])), Free};
+        {St, Out} -> throw(iolist_to_binary(["cannot use " ?BK_DIR " (", np_util:bin(St), "): ", string:trim(Out)]))
+    end.
+
+bk_send_all([], _, _, N) -> {N, <<>>};
+bk_send_all([{Name, _, Size, _} | _], _, FreeKb, N) when FreeKb * 1024 < Size + ?BK_MARGIN ->
+    {N, iolist_to_binary(["not enough disk space for ", Name, " (", io_lib:format("~.1f", [FreeKb / 1048576]), " GB free, 2 GB are always left free)"])};
+bk_send_all([{Name, Path, Size, Mtime} | T], Conn, FreeKb, N) ->
+    bk_put(Conn, Name, Path, Mtime),
+    bk_send_all(T, Conn, FreeKb - Size div 1024, N + 1).
+
+%% streamed 1 MB at a time, its SHA-256 checked there, then given the time it was made here (Keep days counts from it)
+bk_put(Conn, Name, Path, Mtime) ->
+    Part = "." ++ Name ++ ".part",
+    {ok, Ch} = ssh_connection:session_channel(Conn, 15000),
+    success = ssh_connection:exec(Conn, Ch, "umask 077; cat > " ?BK_DIR "/" ++ Part, 15000),
+    {ok, F} = file:open(Path, [read, raw, binary]),
+    Sum = try bk_stream(Conn, Ch, F, crypto:hash_init(sha256)) after file:close(F) end,
+    ok = ssh_connection:send_eof(Conn, Ch),
+    case collect(Conn, Ch, <<>>, undefined, 300000) of
+        {0, _} -> ok;
+        {St, Out} -> throw(iolist_to_binary(["sending ", Name, " failed (", np_util:bin(St), "): ", string:trim(Out)]))
+    end,
+    Hex = binary_to_list(binary:encode_hex(Sum, lowercase)),
+    case run(Conn, "cd " ?BK_DIR " && if echo '" ++ Hex ++ "  " ++ Part ++ "' | sha256sum -c --status; then touch -d @" ++ integer_to_list(Mtime) ++
+                   " " ++ Part ++ " && mv -f " ++ Part ++ " " ++ Name ++ "; else rm -f " ++ Part ++ "; exit 8; fi", 300000) of
+        {0, _} -> ok;
+        {8, _} -> throw(iolist_to_binary([Name, " arrived damaged (checksum mismatch): it is sent again next time"]));
+        {St2, Out2} -> throw(iolist_to_binary(["saving ", Name, " failed (", np_util:bin(St2), "): ", string:trim(Out2)]))
+    end.
+
+bk_stream(Conn, Ch, F, H) ->
+    case file:read(F, 1048576) of
+        {ok, D} -> ok = ssh_connection:send(Conn, Ch, D, 300000), bk_stream(Conn, Ch, F, crypto:hash_update(H, D));
+        eof -> crypto:hash_final(H)
+    end.
+
 
 %% ---- encrypted link (np_link): the load balancer gets the main server's fingerprint and keeps its own certificate
 %% (made here once, then kept on every update); -> its fingerprint, or undefined (the link stays as it was) ----

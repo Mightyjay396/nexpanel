@@ -3,6 +3,19 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.26
+
+### Added
+- **Backups > Keep a copy on every server** (off by default): after each backup (scheduled, Back up now, before a
+  module install), the backups kept on the main server are also sent to every other enabled server of the Servers
+  page, over the panel's SSH key, into `/var/backups/nexpanel` (root only, outside the engine's folders: kept when a
+  load balancer is reinstalled). A copy is checked (SHA-256) before it is kept and keeps the time the backup was made;
+  old copies are removed there after the same Keep (days) as on the main server, and only once the new ones have
+  arrived, so a server keeps its last copies while the main server is down. A copy deleted on a server is sent again,
+  nothing is sent twice, 2 GB are always left free on each server. The page shows each server (up to date / error
+  and why, copies, free space) and "on N/M servers" on each backup; "Send to the servers now" runs it at once. The
+  load balancers' engine is not changed.
+
 ## 1.6.25
 
 ### Fixed

@@ -3,10 +3,14 @@
 %% Scheduled backups of the panel database on the panel server (pg_dump custom format), 1 to 24 a day, kept N days; manual
 %% backup, download and restore from the Backups page. Modules: a copy before each install / update (nexpanel-...-mod-ID.dump).
 %% A backup downloaded from a NexPanel panel (this one before a reinstall, or another) is sent back by parts, then listed.
--export([start_link/0, list/0, create/0, create/1, delete/1, file/1, restore/1, toc/1, hours/0, upload/2, upsize/0, uploaded/1]).
+%% "Keep a copy on every server": after each backup the ones kept here are sent to every other server (np_cluster).
+-export([start_link/0, list/0, create/0, create/1, delete/1, file/1, restore/1, toc/1, hours/0, upload/2, upsize/0, uploaded/1, copies/0, copy_now/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
+-include_lib("kernel/include/file.hrl").
 
 -define(DIR, "/var/lib/nexpanel/backups").
+%% where each server's last copy run is kept (not a backup name: never listed)
+-define(COPIES, ?DIR "/copies.json").
 
 start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
@@ -20,6 +24,16 @@ restore(Name) -> gen_server:call(?MODULE, {restore, Name}, 3600000).
 upload(Offset, Data) -> gen_server:call(?MODULE, {upload, Offset, Data}, 60000).
 upsize() -> gen_server:call(?MODULE, upsize).
 uploaded(Name) -> gen_server:call(?MODULE, {uploaded, Name}, 600000).
+copies() ->
+    C = load_copies(),
+    Ids = [I || #{<<"id">> := I} <- np_cluster:backup_servers()],
+    #{<<"enabled">> => np_util:sb(<<"backup_copy_servers">>), <<"running">> => np_cache:lget(np_bk_copying) =:= true,
+      <<"servers">> => [server_view(I, C) || I <- Ids]}.
+copy_now() ->
+    case np_util:sb(<<"backup_copy_servers">>) of
+        true -> gen_server:cast(?MODULE, copy);
+        false -> {error, <<"Turn on \"Keep a copy on every server\" first">>}
+    end.
 
 part() -> filename:join(?DIR, "upload.part").
 
@@ -50,7 +64,8 @@ init([]) ->
     file:change_mode(?DIR, 8#700),
     file:delete(part()),
     erlang:send_after(60000, self(), tick),
-    {ok, #{last => newest_slot()}}.
+    erlang:send_after(120000, self(), copy),
+    {ok, #{last => newest_slot(), copying => false, again => false, copies => load_copies()}}.
 
 %% N backups a day spread evenly from the first hour (4 a day from 04:00: 04:00, 10:00, 16:00, 22:00)
 hours() ->
@@ -67,8 +82,8 @@ newest_slot() ->
         _ -> none
     end.
 
-handle_call(create, _, S) -> {reply, dump(""), S};
-handle_call({create, Tag}, _, S) -> {reply, dump("-" ++ binary_to_list(Tag)), S};
+handle_call(create, _, S) -> R = dump(""), {reply, R, after_dump(R, S)};
+handle_call({create, Tag}, _, S) -> R = dump("-" ++ binary_to_list(Tag)), {reply, R, after_dump(R, S)};
 handle_call({restore, Name}, _, S) ->
     R = case file(Name) of
             {ok, P} -> restore_file(P);
@@ -148,6 +163,7 @@ upgrade() ->
     np_cache:bump(),
     R.
 
+handle_cast(copy, S) -> {noreply, start_copy(S)};
 handle_cast(_, S) -> {noreply, S}.
 
 %% at each chosen hour of the day (server time), then old backups are removed
@@ -162,10 +178,72 @@ handle_info(tick, S = #{last := Last}) ->
                 {error, E} -> logger:error("scheduled backup failed: ~s", [E])
             end,
             prune(),
-            {noreply, S#{last := Slot}};
+            {noreply, start_copy(S#{last := Slot})};
         false -> {noreply, S}
     end;
+handle_info(copy, S) -> {noreply, start_copy(S)};
+handle_info({copied, Pid, Res}, S = #{copying := Pid, copies := Old}) ->
+    C = maps:merge(Old, Res),
+    save_copies(C),
+    np_cache:ldel(np_bk_copying),
+    S1 = S#{copying := false, copies := C},
+    case S of #{again := true} -> {noreply, start_copy(S1)}; _ -> {noreply, S1} end;
+handle_info({'DOWN', _, process, Pid, Why}, S = #{copying := Pid}) when Why =/= normal ->
+    logger:error("backup copies to the servers stopped: ~p", [Why]),
+    np_cache:ldel(np_bk_copying),
+    {noreply, S#{copying := false}};
 handle_info(_, S) -> {noreply, S}.
+
+after_dump({ok, _}, S) -> start_copy(S);
+after_dump(_, S) -> S.
+
+%% one copy run at a time; a backup made meanwhile is sent by the next run, right after
+start_copy(S = #{copying := false}) ->
+    case np_util:sb(<<"backup_copy_servers">>) of
+        false -> S;
+        true ->
+            Me = self(),
+            Keep = max(1, np_util:si(<<"backup_keep_days">>, 7)),
+            {Pid, _} = spawn_monitor(fun() -> Me ! {copied, self(), copy_all(local_files(Keep), Keep)} end),
+            np_cache:lput(np_bk_copying, true),
+            S#{copying := Pid, again := false}
+    end;
+start_copy(S) -> S#{again := true}.
+
+%% the backups still kept here (Keep days), newest first
+local_files(Keep) ->
+    Old = erlang:system_time(second) - Keep * 86400,
+    [{N, P, Sz, Mt} || #{name := B, size := Sz} <- list(), N <- [binary_to_list(B)], P <- [filename:join(?DIR, N)],
+                       {ok, #file_info{mtime = Mt}} <- [file:read_file_info(P, [{time, posix}])], Mt >= Old].
+
+%% every server at the same time; -> #{Id => its result}
+copy_all(Files, Keep) ->
+    Me = self(), Ref = make_ref(),
+    Ss = np_cluster:backup_servers(),
+    [spawn(fun() -> Me ! {Ref, Id, catch np_cluster:backup_copy(Sv, Files, Keep)} end) || Sv = #{<<"id">> := Id} <- Ss],
+    maps:from_list([{Id, maps:merge(receive {Ref, Id, R} -> one_result(R) after 14400000 -> one_result(timeout) end,
+                                    #{<<"id">> => Id, <<"at">> => erlang:system_time(second)})} || #{<<"id">> := Id} <- Ss]).
+
+one_result(R = #{<<"ok">> := _}) -> R;
+one_result(timeout) -> #{<<"ok">> => false, <<"error">> => <<"no answer after 4 hours">>, <<"copies">> => [], <<"sent">> => 0, <<"free_gb">> => null};
+one_result(E) -> #{<<"ok">> => false, <<"error">> => np_util:bin(E), <<"copies">> => [], <<"sent">> => 0, <<"free_gb">> => null}.
+
+server_view(I, C) ->
+    Name = case [N || #{<<"id">> := X, <<"name">> := N} <- np_cluster:servers(), X =:= I] of [N] -> N; _ -> <<>> end,
+    M = maps:merge(#{<<"id">> => I, <<"ok">> => null, <<"error">> => <<>>, <<"copies">> => [], <<"sent">> => 0, <<"free_gb">> => null, <<"at">> => null},
+                   maps:get(I, C, #{})),
+    M#{<<"name">> => Name}.
+
+load_copies() ->
+    try {ok, B} = file:read_file(?COPIES), maps:from_list([{I, R} || R = #{<<"id">> := I} <- json:decode(B)])
+    catch _:_ -> #{}
+    end.
+
+save_copies(C) ->
+    Tmp = ?COPIES ++ ".tmp",
+    ok = file:write_file(Tmp, np_util:enc(maps:values(C))),
+    ok = file:change_mode(Tmp, 8#600),
+    ok = file:rename(Tmp, ?COPIES).
 
 dump(Tag) ->
     {{Y, M, D}, {H, Mi, Se}} = calendar:local_time(),
