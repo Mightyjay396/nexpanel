@@ -1039,11 +1039,11 @@ lb_ctrl_port() -> lists:last(string:split(?LB_CTRL, ":", trailing)).
 backup_servers() -> np_db:rows("SELECT id, name, ip, ssh_port FROM servers WHERE id <> 1 AND enabled ORDER BY id", []).
 
 %% Files = [{Name, Path, Size, Mtime}] newest first -> #{ok, error, copies, sent, free_gb}
-backup_copy(#{<<"id">> := Id, <<"ip">> := Ip, <<"ssh_port">> := P}, Files, Keep) ->
+backup_copy(#{<<"id">> := Id, <<"ip">> := Ip, <<"ssh_port">> := P} = S, Files, Keep) ->
     case connect(Id, Ip, P, <<"root">>, undefined) of
         {error, Why} -> bk_res(false, <<"SSH: ", (ssh_why(Ip, P, Why))/binary>>, [], 0, null);
         {ok, Conn} ->
-            try bk_sync(Conn, Files, Keep)
+            try bk_sync(Conn, S, Files, Keep)
             catch throw:M -> bk_res(false, np_util:bin(M), [], 0, null);
                   _:E -> bk_res(false, np_util:bin(E), [], 0, null)
             after ssh:close(Conn)
@@ -1053,11 +1053,17 @@ backup_copy(#{<<"id">> := Id, <<"ip">> := Ip, <<"ssh_port">> := P}, Files, Keep)
 bk_res(Ok, Err, Copies, Sent, Free) ->
     #{<<"ok">> => Ok, <<"error">> => Err, <<"copies">> => Copies, <<"sent">> => Sent, <<"free_gb">> => Free}.
 
-bk_sync(Conn, Files, Keep) ->
+%% old copies are removed only once the newest backup is there
+bk_sync(Conn, S, Files, Keep) ->
     {Have, Free} = bk_list(Conn, ""),
-    {Sent, Err} = bk_send_all([F || F = {N, _, _, _} <- Files, not lists:member(list_to_binary(N), Have)], Conn, Free, 0),
-    {Left, Free2} = bk_list(Conn, ["find . -maxdepth 1 -type f -name 'nexpanel-*.dump' -mmin +", integer_to_list(Keep * 1440), " -delete; "]),
-    bk_res(Err =:= <<>>, Err, Left, Sent, round(Free2 / 1048576 * 10) / 10).
+    {Sent, Err} = bk_send_all([F || F = {N, _, _, _} <- Files, not lists:member(list_to_binary(N), Have)], Conn, S, Free, []),
+    Newest = Files =:= [] orelse lists:member(list_to_binary(element(1, hd(Files))), Have ++ Sent),
+    Prune = case Newest of
+                true -> ["find . -maxdepth 1 -type f -name 'nexpanel-*.dump' -mmin +", integer_to_list(Keep * 1440), " -delete; "];
+                false -> ""
+            end,
+    {Left, Free2} = bk_list(Conn, Prune),
+    bk_res(Err =:= <<>>, Err, Left, length(Sent), round(Free2 / 1048576 * 10) / 10).
 
 %% the copies there (newest first) and its free space in KB; a copy cut off before (.part) is removed
 bk_list(Conn, Before) ->
@@ -1071,36 +1077,62 @@ bk_list(Conn, Before) ->
         {St, Out} -> throw(iolist_to_binary(["cannot use " ?BK_DIR " (", np_util:bin(St), "): ", string:trim(Out)]))
     end.
 
-bk_send_all([], _, _, N) -> {N, <<>>};
-bk_send_all([{Name, _, Size, _} | _], _, FreeKb, N) when FreeKb * 1024 < Size + ?BK_MARGIN ->
-    {N, iolist_to_binary(["not enough disk space for ", Name, " (", io_lib:format("~.1f", [FreeKb / 1048576]), " GB free, 2 GB are always left free)"])};
-bk_send_all([{Name, Path, Size, Mtime} | T], Conn, FreeKb, N) ->
-    bk_put(Conn, Name, Path, Mtime),
-    bk_send_all(T, Conn, FreeKb - Size div 1024, N + 1).
+%% -> {names sent, <<>> | what went wrong}; a backup damaged twice is left for next time, the others still go
+bk_send_all(Fs, Conn, S, FreeKb, Acc) -> bk_send_all(Fs, Conn, S, FreeKb, Acc, <<>>).
 
-%% streamed 1 MB at a time, its SHA-256 checked there, then given the time it was made here (Keep days counts from it)
-bk_put(Conn, Name, Path, Mtime) ->
-    Part = "." ++ Name ++ ".part",
-    {ok, Ch} = ssh_connection:session_channel(Conn, 15000),
-    success = ssh_connection:exec(Conn, Ch, "umask 077; cat > " ?BK_DIR "/" ++ Part, 15000),
-    {ok, F} = file:open(Path, [read, raw, binary]),
-    Sum = try bk_stream(Conn, Ch, F, crypto:hash_init(sha256)) after file:close(F) end,
-    ok = ssh_connection:send_eof(Conn, Ch),
-    case collect(Conn, Ch, <<>>, undefined, 300000) of
-        {0, _} -> ok;
-        {St, Out} -> throw(iolist_to_binary(["sending ", Name, " failed (", np_util:bin(St), "): ", string:trim(Out)]))
-    end,
-    Hex = binary_to_list(binary:encode_hex(Sum, lowercase)),
-    case run(Conn, "cd " ?BK_DIR " && if echo '" ++ Hex ++ "  " ++ Part ++ "' | sha256sum -c --status; then touch -d @" ++ integer_to_list(Mtime) ++
-                   " " ++ Part ++ " && mv -f " ++ Part ++ " " ++ Name ++ "; else rm -f " ++ Part ++ "; exit 8; fi", 300000) of
-        {0, _} -> ok;
-        {8, _} -> throw(iolist_to_binary([Name, " arrived damaged (checksum mismatch): it is sent again next time"]));
-        {St2, Out2} -> throw(iolist_to_binary(["saving ", Name, " failed (", np_util:bin(St2), "): ", string:trim(Out2)]))
+bk_send_all([], _, _, _, Acc, Err) -> {Acc, Err};
+bk_send_all([{Name, _, Size, _} | _], _, _, FreeKb, Acc, _) when FreeKb * 1024 < Size + ?BK_MARGIN ->
+    {Acc, iolist_to_binary(["not enough disk space for ", Name, " (", io_lib:format("~.1f", [FreeKb / 1048576]), " GB free, 2 GB are always left free)"])};
+bk_send_all([{Name, Path, Size, Mtime} | T], Conn, S, FreeKb, Acc, Err) ->
+    try bk_put(Conn, S, Name, Path, Mtime, 2) of
+        ok -> bk_send_all(T, Conn, S, FreeKb - Size div 1024, [list_to_binary(Name) | Acc], Err)
+    catch throw:{damaged, M} -> bk_send_all(T, Conn, S, FreeKb, Acc, case Err of <<>> -> M; _ -> Err end);
+          throw:E -> {Acc, np_util:bin(E)};
+          _:E -> {Acc, np_util:bin(E)}
     end.
 
-bk_stream(Conn, Ch, F, H) ->
-    case file:read(F, 1048576) of
-        {ok, D} -> ok = ssh_connection:send(Conn, Ch, D, 300000), bk_stream(Conn, Ch, F, crypto:hash_update(H, D));
+%% sent with the ssh command (the panel's own SSH client lost data now and then on a distant server), its SHA-256
+%% checked there, then given the time it was made here (Keep days counts from it); a damaged copy is sent once more
+bk_put(Conn, S, Name, Path, Mtime, Tries) ->
+    Part = "." ++ Name ++ ".part",
+    bk_ssh_cat(S, Part, Path),
+    case run(Conn, "cd " ?BK_DIR " && if echo '" ++ file_sha(Path) ++ "  " ++ Part ++ "' | sha256sum -c --status; then touch -d @" ++
+                   integer_to_list(Mtime) ++ " " ++ Part ++ " && mv -f " ++ Part ++ " " ++ Name ++ "; else rm -f " ++ Part ++ "; exit 8; fi", 300000) of
+        {0, _} -> ok;
+        {8, _} when Tries > 1 -> bk_put(Conn, S, Name, Path, Mtime, Tries - 1);
+        {8, _} -> throw({damaged, iolist_to_binary([Name, " arrived damaged twice (checksum mismatch): it is sent again next time"])});
+        {St, Out} -> throw(iolist_to_binary(["saving ", Name, " failed (", np_util:bin(St), "): ", string:trim(Out)]))
+    end.
+
+bk_ssh_cat(#{<<"ip">> := Ip, <<"ssh_port">> := P}, Part, Path) ->
+    Ssh = case os:find_executable("ssh") of
+              false -> throw(<<"the ssh command is missing on the main server: apt install openssh-client">>);
+              X -> X
+          end,
+    Args = [Ssh, "-i", ?KEYDIR ++ "/id_ed25519", "-p", integer_to_list(P), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+            "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=15",
+            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=8", "root@" ++ binary_to_list(Ip), "umask 077; cat > " ?BK_DIR "/" ++ Part],
+    Port = open_port({spawn_executable, "/bin/sh"}, [{args, ["-c", "exec \"$@\" < \"$NP_BK_FILE\"", "sh" | Args]}, {env, [{"NP_BK_FILE", Path}]},
+                                                    exit_status, stderr_to_stdout, binary]),
+    case bk_port_out(Port, <<>>) of
+        {0, _} -> ok;
+        {St, Out} -> throw(iolist_to_binary(["sending ", Part, " failed (ssh ", integer_to_binary(St), "): ", string:trim(binary:part(Out, 0, min(300, byte_size(Out))))]))
+    end.
+
+%% no time limit: a slow link keeps going, a dead one ends ssh in 2 min (ServerAlive)
+bk_port_out(Port, Acc) ->
+    receive
+        {Port, {data, D}} -> bk_port_out(Port, <<Acc/binary, D/binary>>);
+        {Port, {exit_status, St}} -> {St, Acc}
+    end.
+
+file_sha(Path) ->
+    {ok, F} = file:open(Path, [read, raw, binary]),
+    try binary_to_list(binary:encode_hex(sha_loop(F, crypto:hash_init(sha256)), lowercase)) after file:close(F) end.
+
+sha_loop(F, H) ->
+    case file:read(F, 4194304) of
+        {ok, D} -> sha_loop(F, crypto:hash_update(H, D));
         eof -> crypto:hash_final(H)
     end.
 

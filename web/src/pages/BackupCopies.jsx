@@ -6,8 +6,8 @@ import { Button, Status, Toggle, useToast } from "../ui";
 // how many servers hold a backup (Backups list badge)
 export const copiedOn = (c, name) => (c?.servers || []).filter((s) => s.copies.includes(name)).length;
 
-function ServerRow({ s, running }) {
-  const [st, label] = running ? ["connecting", "Sending"] : s.ok === null ? ["pending", "Not yet"] : s.ok ? ["done", "Up to date"] : ["failed", "Error"];
+function ServerRow({ s }) {
+  const [st, label] = s.sending ? ["connecting", "Sending"] : s.ok === null ? ["pending", "Not yet"] : s.ok ? ["done", "Up to date"] : ["failed", "Error"];
   const n = s.copies.length;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3 text-xs" data-testid={`backup-copy-server-${s.id}`}>
@@ -51,7 +51,7 @@ export function BackupCopies({ c, keep, reload }) {
       {c.enabled && (
         <div className="rounded-md border border-white/5 divide-y divide-white/5" data-testid="backup-copy-servers">
           {!c.servers.length && <div className="p-3 text-xs text-slate-500">No other server yet: add one in Servers.</div>}
-          {c.servers.map((s) => <ServerRow key={s.id} s={s} running={c.running} />)}
+          {c.servers.map((s) => <ServerRow key={s.id} s={s} />)}
         </div>
       )}
       {c.enabled && c.servers.length > 0 && (

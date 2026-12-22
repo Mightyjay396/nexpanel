@@ -27,8 +27,12 @@ uploaded(Name) -> gen_server:call(?MODULE, {uploaded, Name}, 600000).
 copies() ->
     C = load_copies(),
     Ids = [I || #{<<"id">> := I} <- np_cluster:backup_servers()],
-    #{<<"enabled">> => np_util:sb(<<"backup_copy_servers">>), <<"running">> => np_cache:lget(np_bk_copying) =:= true,
-      <<"servers">> => [server_view(I, C) || I <- Ids]}.
+    Busy = sending(),
+    #{<<"enabled">> => np_util:sb(<<"backup_copy_servers">>), <<"running">> => Busy =/= [],
+      <<"servers">> => [(server_view(I, C))#{<<"sending">> => lists:member(I, Busy)} || I <- Ids]}.
+
+%% the servers the running copy run has not finished yet
+sending() -> case np_cache:lget(np_bk_copying) of L when is_list(L) -> L; _ -> [] end.
 copy_now() ->
     case np_util:sb(<<"backup_copy_servers">>) of
         true -> gen_server:cast(?MODULE, copy);
@@ -182,6 +186,11 @@ handle_info(tick, S = #{last := Last}) ->
         false -> {noreply, S}
     end;
 handle_info(copy, S) -> {noreply, start_copy(S)};
+handle_info({copy_one, Id, R}, S = #{copies := C0}) ->
+    C = C0#{Id => R},
+    save_copies(C),
+    np_cache:lput(np_bk_copying, lists:delete(Id, sending())),
+    {noreply, S#{copies := C}};
 handle_info({copied, Pid, Res}, S = #{copying := Pid, copies := Old}) ->
     C = maps:merge(Old, Res),
     save_copies(C),
@@ -204,8 +213,8 @@ start_copy(S = #{copying := false}) ->
         true ->
             Me = self(),
             Keep = max(1, np_util:si(<<"backup_keep_days">>, 7)),
-            {Pid, _} = spawn_monitor(fun() -> Me ! {copied, self(), copy_all(local_files(Keep), Keep)} end),
-            np_cache:lput(np_bk_copying, true),
+            {Pid, _} = spawn_monitor(fun() -> Me ! {copied, self(), copy_all(Me, local_files(Keep), Keep)} end),
+            np_cache:lput(np_bk_copying, [I || #{<<"id">> := I} <- np_cluster:backup_servers()]),
             S#{copying := Pid, again := false}
     end;
 start_copy(S) -> S#{again := true}.
@@ -216,13 +225,25 @@ local_files(Keep) ->
     [{N, P, Sz, Mt} || #{name := B, size := Sz} <- list(), N <- [binary_to_list(B)], P <- [filename:join(?DIR, N)],
                        {ok, #file_info{mtime = Mt}} <- [file:read_file_info(P, [{time, posix}])], Mt >= Old].
 
-%% every server at the same time; -> #{Id => its result}
-copy_all(Files, Keep) ->
+%% every server at the same time, each one's result told to the page as soon as it is done; -> #{Id => its result}
+copy_all(Parent, Files, Keep) ->
     Me = self(), Ref = make_ref(),
     Ss = np_cluster:backup_servers(),
     [spawn(fun() -> Me ! {Ref, Id, catch np_cluster:backup_copy(Sv, Files, Keep)} end) || Sv = #{<<"id">> := Id} <- Ss],
-    maps:from_list([{Id, maps:merge(receive {Ref, Id, R} -> one_result(R) after 14400000 -> one_result(timeout) end,
-                                    #{<<"id">> => Id, <<"at">> => erlang:system_time(second)})} || #{<<"id">> := Id} <- Ss]).
+    done(Parent, Ref, [Id || #{<<"id">> := Id} <- Ss], erlang:monotonic_time(millisecond) + 14400000, #{}).
+
+done(_, _, [], _, Acc) -> Acc;
+done(Parent, Ref, Ids, Until, Acc) ->
+    receive
+        {Ref, Id, X} ->
+            R = stamp(Id, one_result(X)),
+            Parent ! {copy_one, Id, R},
+            done(Parent, Ref, lists:delete(Id, Ids), Until, Acc#{Id => R})
+    after max(0, Until - erlang:monotonic_time(millisecond)) ->
+        maps:merge(Acc, maps:from_list([{I, stamp(I, one_result(timeout))} || I <- Ids]))
+    end.
+
+stamp(Id, R) -> R#{<<"id">> => Id, <<"at">> => erlang:system_time(second)}.
 
 one_result(R = #{<<"ok">> := _}) -> R;
 one_result(timeout) -> #{<<"ok">> => false, <<"error">> => <<"no answer after 4 hours">>, <<"copies">> => [], <<"sent">> => 0, <<"free_gb">> => null};

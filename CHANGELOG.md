@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.27
+
+### Fixed
+- **Backups > Keep a copy on every server**: on a distant server (high latency) a copy now and then arrived damaged
+  (refused by the SHA-256 check) and the rest of the run stopped there. The files are now sent with the server's
+  `ssh` command (also about twice as fast on a distant link); a damaged copy is sent once more at once, one damaged
+  twice is left for the next run and the following ones still go. Each server's result shows on the Backups page as
+  soon as it is done (no longer only when the slowest server is done), and the copies already on a server stay listed
+  after an error. Old copies on a server are removed only once the newest backup is there.
+
 ## 1.6.26
 
 ### Added
