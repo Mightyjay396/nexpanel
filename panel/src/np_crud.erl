@@ -14,6 +14,7 @@ spec(<<"streams">>) ->
                          sync_name, sync_logo, provider_id, provider_ref, category_ids, overlay],
       search => [id, name, notes, epg_channel_id, sources], filters => [enabled, provider_id, stream_type], order => "t.sort, t.id", hide => [<<"drm_keys">>],
       extra_qs => fun restart_cols/1, sort_extra => [<<"restarts">>, <<"failures">>, <<"category_name">>], sort_fun => fun stream_sort/3,
+      match_fun => fun source_match/2,
       conds => [cat_cond(), problem_cond(), {<<"server_id">>, fun(<<"none">>) -> {"cardinality(t.server_ids) = 0", none}; (V) -> {"?::bigint = ANY(t.server_ids)", np_util:int(V)} end},
                 {<<"state">>, fun(<<"on_demand">>) -> {"NOT t.always_on", none}; (<<"timeshift">>) -> {"t.tv_archive", none};
                                  (<<"looping">>) -> {"t.stream_type = 'created'", none}; (<<"has_epg">>) -> {"t.epg_channel_id <> ''", none};
@@ -231,6 +232,27 @@ stream_sort(K, Dir, I) ->
 live_stats() ->
     np_util:enc(maps:map(fun(_, V) -> maps:with([<<"status">>, <<"viewers">>, <<"bps">>, <<"uptime">>, <<"source">>, <<"speed">>], V) end, np_stats:streams())).
 
+%% Live streams searched by a source address (abc.xyz or abc.xyz:8080, XUI's DNS): the channels playing it now first
+%% (source_match 0), then the others; source_match N: it is their source N, null: found by something else (the search
+%% itself already finds every channel with it in a source)
+source_match(Qs, I) ->
+    Q = string:lowercase(string:trim(maps:get(<<"q">>, Qs, <<>>))),
+    case re:run(Q, "^[a-z0-9-]+(\\.[a-z0-9-]+)+(:[0-9]{1,5})?$") of
+        nomatch -> none;
+        _ ->
+            Now = maps:fold(fun(K, #{<<"status">> := <<"online">>, <<"source">> := S}, A) when is_integer(S), S > 0 -> A#{K => S};
+                               (_, _, A) -> A end, #{}, np_stats:streams()),
+            Cur = ["coalesce(($", integer_to_list(I), "::jsonb ->> t.id::text)::int, 0)"],
+            Pat = ["$", integer_to_list(I + 1), "::text"],
+            Playing = ["coalesce(", Cur, " > 0 AND ", authority(["t.sources[", Cur, "]"]), " LIKE ", Pat, ", false)"],
+            {[", CASE WHEN ", Playing, " THEN 0 ELSE (SELECT min(x.n) FROM unnest(t.sources) WITH ORDINALITY x(u, n) WHERE ",
+              authority("x.u"), " LIKE ", Pat, ") END AS source_match"],
+             [Playing, " DESC, "], [np_util:enc(Now), <<"%", Q/binary, "%">>]}
+    end.
+
+%% host[:port] of a source URL, lower case, without the user:password@
+authority(U) -> ["lower(substring(", U, " FROM '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)?([^/?#]+)'))"].
+
 %% "Problem channels": at the warning level of restarts or failed attempts in the window
 problem_cond() ->
     {<<"problem">>, fun(_, Qs) ->
@@ -269,13 +291,17 @@ page(Spec, Req, W, P) ->
                                        end
                               end
                      end,
-    Extra = [maps:get(extra, Spec), case maps:find(extra_qs, Spec) of {ok, XF} -> XF(np_util:qs(Req)); error -> "" end],
     T = maps:get(t, Spec),
     N = length(P),
+    {MSel, MOrd, MP} = case maps:find(match_fun, Spec) of
+                           {ok, MF} -> case MF(np_util:qs(Req), N + 3 + length(SortP)) of none -> {"", "", []}; M -> M end;
+                           error -> {"", "", []}
+                       end,
+    Extra = [maps:get(extra, Spec), case maps:find(extra_qs, Spec) of {ok, XF} -> XF(np_util:qs(Req)); error -> "" end, MSel],
     Sql = ["SELECT json_build_object('total', (SELECT count(*) FROM ", T, " t WHERE ", W, "), 'rows', coalesce((SELECT json_agg(to_jsonb(y)", hide(Spec), ") FROM (",
-           "SELECT t.* ", Extra, " FROM ", T, " t WHERE ", W, " ORDER BY ", Order,
+           "SELECT t.* ", Extra, " FROM ", T, " t WHERE ", W, " ORDER BY ", MOrd, Order,
            " LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") y), '[]'::json))"],
-    np_db:json(iolist_to_binary(Sql), P ++ [Per, (Page - 1) * Per] ++ SortP).
+    np_db:json(iolist_to_binary(Sql), P ++ [Per, (Page - 1) * Per] ++ SortP ++ MP).
 
 get(Spec, Id, Scope) ->
     {W, P} = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], []}, maps:get(scope, Spec, []) ++ Scope),

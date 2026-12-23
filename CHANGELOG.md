@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.28
+
+### Added
+- **Live streams > Source column**: next to "2/5", the address (host:port, like XUI's DNS) of the source playing now
+  (of source 1 when the channel is not playing), without the user:password of the link. The full source stays in
+  the channel's Sources tab.
+- **Live streams > search by a source address**: typing an address (`abc.xyz` or `abc.xyz:8080`) lists first the
+  channels playing it now (badge "playing now"), then the ones that have it as another source (badge "in source N");
+  the order chosen in the table applies within each group. Other searches are unchanged.
+
 ## 1.6.27
 
 ### Fixed

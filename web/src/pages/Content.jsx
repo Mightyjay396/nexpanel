@@ -21,6 +21,15 @@ import { CategoriesPick, EpisodeTmdb, FolderImport, ProviderPick, SeriesFolder, 
 
 // registered provider of the source playing now (source 1 when the channel is off)
 const srcProvider = (r) => (r.source_providers || [])[Math.max(0, (r._st?.source || 1) - 1)] || ((r._st?.source || 1) === 1 ? r.provider_name : "") || "";
+// address (host[:port], like XUI's DNS) of the source playing now (source 1 when the channel is off), without user:password@
+const srcHost = (r) => (/^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?([^/?#]+)/i.exec((r.sources || [])[Math.max(0, (r._st?.source || 1) - 1)] || "") || [])[1]?.toLowerCase() || "";
+// searched by a source address: playing it now, or it is its source N
+function SourceMatch({ r }) {
+  if (r.source_match == null) return null;
+  return r.source_match === 0
+    ? <span className="ml-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-300 whitespace-nowrap" title="Playing the searched address now" data-testid={`stream-source-match-${r.id}`}>playing now</span>
+    : <span className="ml-1.5 rounded-full border border-slate-500/40 bg-slate-500/10 px-1.5 py-px text-[10px] font-medium text-slate-300 whitespace-nowrap" title={`The searched address is its source ${r.source_match}, not the one playing now`} data-testid={`stream-source-match-${r.id}`}>in source {r.source_match}</span>;
+}
 
 const serverOpts = (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.role === "main" ? `${s.name} (main)` : s.name }));
 const catLink = (r) => (r.category_id ? <span className="whitespace-nowrap"><Go to={`/categories?q=${encodeURIComponent(r.category_name || "")}`} testid={`cat-link-${r.id}`} className="text-slate-400">{r.category_name}</Go>
@@ -492,7 +501,7 @@ export function Streams({ created = false }) {
         { key: "speed", label: "Speed", sort: true, prio: 62, render: (r) => <StreamSpeed r={r} servers={lk.servers} /> },
         { key: "restarts", label: "Restarts", sort: true, prio: 65, render: (r) => <RestartCount r={r} onOpen={setRs} /> },
         { key: "uptime", label: "Uptime", sort: true, prio: 90, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-uptime-${r.id}`}>{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },
-        { key: "src", label: "Source", sort: true, sortKey: "source", prio: 95, render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""} data-testid={`stream-source-${r.id}`}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}<BackupBadge st={r._st} id={r.id} srv={srvName} />{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
+        { key: "src", label: "Source", sort: true, sortKey: "source", prio: 95, render: (r) => <span className="font-mono text-slate-400" title={[srcHost(r) && `Source ${r._st?.source || 1}: ${srcHost(r)}`, r._st?.error].filter(Boolean).join("\n")} data-testid={`stream-source-${r.id}`}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}{srcHost(r) ? <span className={`ml-1.5 inline-block max-w-[180px] truncate align-bottom text-[11px] ${r._st ? "text-slate-200" : "text-slate-500"}`} data-testid={`stream-source-host-${r.id}`}>{srcHost(r)}</span> : null}<SourceMatch r={r} /><BackupBadge st={r._st} id={r.id} srv={srvName} />{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
         { key: "epg", label: "EPG", sort: true, sortKey: "epg_channel_id", prio: 100, render: (r) => <EpgCell r={r} onOpen={setGuide} /> },
       ].filter((c) => !created || (c.key !== "src" && c.key !== "epg"))}
       expand={(r) => <StreamDetails r={r} lookups={lk} onProbe={() => setProbe(r)} />}
