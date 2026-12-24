@@ -3,6 +3,24 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.29
+
+### Fixed
+- **MPEG-TS sources: every packet is checked** (like ffmpeg and go-astits), no longer only the first one of each read.
+  After a torn packet in the middle of a read (an XC source switching, a provider glitch), the packets that followed
+  were sent to the viewers out of place (up to ~500); now a damaged packet between two good ones is dropped and the
+  rest stays in place, a torn packet is dropped without the good one after it, and a lost alignment is found again on
+  3 sync bytes in a row. A good packet followed by bytes that are no packet is kept, and bytes not checked yet wait for
+  the next read instead of being thrown away (192 and 204-byte packets: sent on as 188 as before). A clean source waits
+  for nothing: every whole packet read goes out at once, channel starts and zapping stay instant.
+
+### Added
+- **Live streams > Speed column: source errors.** The engine counts what an MPEG-TS source gets wrong (lost packets by
+  the continuity counter, packets the source marks damaged, bad packets dropped, realignments). An amber badge shows
+  the errors of the last 5 minutes next to the speed (the tooltip gives the details since the channel started, and per
+  server when it plays on several), and the stream's log gets a warning when a source sends 20 errors or more in a
+  minute (at most once every 30 minutes). Clean sources show nothing.
+
 ## 1.6.28
 
 ### Added

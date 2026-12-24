@@ -133,6 +133,8 @@ type Hub struct {
 	recMu           sync.Mutex
 	recs            []*recorder
 	logo            atomic.Pointer[logoPipe] // logo on the picture (logo.go)
+	tsErr           tsErrs                   // what the MPEG-TS source got wrong (tsread.go, Live streams)
+	tsRecent        atomic.Int64             // tsErr over the last 5 minutes (meter)
 	rawIn           atomic.Bool              // relayed copy (server tree, previous engine): already carries the logo
 }
 
@@ -522,6 +524,9 @@ func (h *Hub) stats(hls int) map[string]any {
 	}
 	if st == "online" && h.speed > 0 {
 		m["speed"] = math.Round(h.speed*100) / 100
+	}
+	if c := h.tsErr.counts(); c[0]+c[1]+c[2]+c[3] > 0 {
+		m["ts_errors"] = map[string]int64{"cc": c[0], "tei": c[1], "damaged": c[2], "resync": c[3], "recent": h.tsRecent.Load()}
 	}
 	if n := h.now; n != nil && st == "online" {
 		m["now"] = map[string]any{"index": n.index, "total": n.total, "title": n.title, "elapsed": int(time.Since(n.start).Seconds()), "duration": int(n.dur)}
@@ -981,6 +986,8 @@ func (h *Hub) meter(ctx context.Context) {
 	var rm rateMeter
 	var lastIn, lastOut int64
 	last := time.Now()
+	var errHist [61][4]int64 // tsErr counts every 5 s over the last 5 minutes
+	errN, warnAt := 0, time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -1000,8 +1007,44 @@ func (h *Hub) meter(ctx context.Context) {
 			}
 			lastIn, lastOut, last = in, out, now
 			h.mu.Unlock()
+			c := h.tsErr.counts()
+			errHist[errN%61] = c
+			errN++
+			old, min1 := [4]int64{}, [4]int64{} // the first 5 minutes / minute: since the channel started
+			if errN > 61 {
+				old = errHist[errN%61]
+			}
+			if errN > 13 {
+				min1 = errHist[(errN-13)%61]
+			}
+			var d5, d1 [4]int64
+			for i := range c {
+				d5[i], d1[i] = c[i]-old[i], c[i]-min1[i]
+			}
+			h.tsRecent.Store(d5[0] + d5[1] + d5[2] + d5[3])
+			if d1[0]+d1[1]+d1[2]+d1[3] >= 20 && now.Sub(warnAt) > 30*time.Minute {
+				warnAt = now
+				streamEvent(h.id, "warning", "the source sends damaged MPEG-TS: "+tsErrText(d1)+" in the last minute (picture or sound artefacts possible)")
+			}
 		}
 	}
+}
+
+// tsErrText: "12 lost packets, 1 realignment" (tsErrs counts: cc, tei, damaged, resync)
+func tsErrText(c [4]int64) string {
+	var parts []string
+	for i, w := range []string{"lost packet", "packet marked damaged by the source", "bad packet dropped", "realignment"} {
+		if c[i] > 0 {
+			if c[i] > 1 {
+				w = strings.Replace(w, "packet", "packets", 1)
+				if i == 3 {
+					w = "realignments"
+				}
+			}
+			parts = append(parts, fmt.Sprintf("%d %s", c[i], w))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // rateMeter: the bitrate over the media time received (bytes / seconds of picture), so a source sending its 6-10 s
@@ -1143,62 +1186,33 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 	return h.copyTS(rctx, cancel, br, onData)
 }
 
-// copyTS aligns to the packets (188 bytes; 192: M2TS, 204: with Reed-Solomon bytes, sent on as 188 like ffmpeg reads
-// them), feeds ring + segmenter, cancels on stall
+// copyTS: the source's packets (tsReader: 188, 192 M2TS or 204 bytes, every sync byte checked) to ring + segmenter,
+// cancels on stall
 func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader, onData func()) error {
 	stall := time.Duration(cfg().StallTimeout) * time.Second
 	timer := time.AfterFunc(stall, cancel)
 	defer timer.Stop()
 	buf := make([]byte, 188*512)
-	var pend, conv []byte
+	tr := newTSReader(&h.tsErr)
 	first := true
-	step := 0 // the packet size, once found
+	emit := func(p []byte) {
+		if h.rawIn.Load() {
+			p = dropNull(p) // the parent's keepalive: it already reset the stall timer
+		}
+		if len(p) > 0 {
+			h.feed(p)
+			if first {
+				first = false
+				onData()
+			}
+		}
+	}
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
 			timer.Reset(stall)
 			h.inAt.Store(time.Now().UnixMilli()) // the parent's keepalive too: it handles its own source
-			pend = append(pend, buf[:n]...)
-			if step == 0 {
-				if st, i := tsStep(pend); i >= 0 {
-					step, pend = st, pend[i:]
-				} else if len(pend) > 1<<20 {
-					pend = append(pend[:0], pend[len(pend)-4096:]...) // no packets in 1 MB: the last bytes kept for the next read
-				}
-			}
-			for step > 0 && len(pend) >= step && pend[0] != 0x47 {
-				i := indexSyncStep(pend, step)
-				if i < 0 {
-					pend = pend[:0]
-					break
-				}
-				pend = pend[i:]
-			}
-			if step == 0 {
-				continue
-			}
-			full := len(pend) / step * step
-			if full > 0 {
-				p := pend[:full]
-				if step != 188 {
-					conv = conv[:0]
-					for i := 0; i+188 <= full; i += step {
-						conv = append(conv, p[i:i+188]...)
-					}
-					p = conv
-				}
-				if h.rawIn.Load() {
-					p = dropNull(p) // the parent's keepalive: it already reset the stall timer
-				}
-				if len(p) > 0 {
-					h.feed(p)
-					if first {
-						first = false
-						onData()
-					}
-				}
-				pend = append(pend[:0], pend[full:]...)
-			}
+			tr.push(buf[:n], emit)
 		}
 		if err != nil {
 			if ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {

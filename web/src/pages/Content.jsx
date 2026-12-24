@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Clapperboard, Film, Radio, ArrowUpDown, FileText, Layers, RotateCw, Play, Plus, Server, SlidersHorizontal, Square, ListVideo, Search, Gauge, Tv } from "lucide-react";
+import { AlertTriangle, Clapperboard, Film, Radio, ArrowUpDown, FileText, Layers, RotateCw, Play, Plus, Server, SlidersHorizontal, Square, ListVideo, Search, Gauge, Tv } from "lucide-react";
 import { api, fmt } from "../api";
 import ResourcePage, { useLookups } from "../Resource";
 import { LookupSelect } from "../Filters";
@@ -429,13 +429,30 @@ export const CreatedChannels = () => <Streams created />;
 // XC VM's speed (ffmpeg's): media sent per second of real time since the source connected; the slowest server shows
 function StreamSpeed({ r, servers }) {
   const v = r._st?.speed;
-  if (typeof v !== "number") return <span className="font-mono text-slate-600" data-testid={`stream-speed-${r.id}`}>—</span>;
+  if (typeof v !== "number") return <span className="font-mono text-slate-600" data-testid={`stream-speed-${r.id}`}>—<SourceErrors r={r} servers={servers} /></span>;
   const tone = v < 0.8 ? "text-red-400" : v < 0.95 ? "text-amber-300" : v > 1.5 ? "text-amber-300" : v > 1.1 ? "text-sky-300" : "text-emerald-300";
   const per = (r._st.nodes || []).filter((n) => typeof n.speed === "number");
   const name = (id) => (servers || []).find((s) => s.id === id)?.name || `#${id}`;
   const title = [`Like XC VM: 1.00x = real time, below 0.95x the source does not keep up${v > 1.5 ? ", far above: the source sends faster than real time (players may skip or freeze)" : v > 1.1 ? ", above: catching up" : ""}`,
     ...(per.length > 1 ? per.map((n) => `${name(n.id)}: ${n.speed.toFixed(2)}x`) : [])].join("\n");
-  return <span className={`font-mono font-medium ${tone}`} title={title} data-testid={`stream-speed-${r.id}`}>{v.toFixed(2)}x</span>;
+  return <span className="whitespace-nowrap"><span className={`font-mono font-medium ${tone}`} title={title} data-testid={`stream-speed-${r.id}`}>{v.toFixed(2)}x</span><SourceErrors r={r} servers={servers} /></span>;
+}
+
+// what the MPEG-TS source got wrong (the engine checks every packet like ffmpeg): shown while it happened in the last 5 min
+function SourceErrors({ r, servers }) {
+  const e = r._st?.ts_errors;
+  if (!e?.recent) return null;
+  const words = (x) => [[x.cc, "lost packets"], [x.tei, "packets marked damaged by the source"], [x.damaged, "bad packets dropped"], [x.resync, "realignments"]]
+    .filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`).join(", ");
+  const name = (id) => (servers || []).find((s) => s.id === id)?.name || `#${id}`;
+  const per = (r._st.nodes || []).filter((n) => n.ts_errors?.recent);
+  const title = [`The source sends damaged MPEG-TS: ${e.recent} errors in the last 5 minutes (picture or sound artefacts possible)`,
+    `Since the channel started: ${words(e)}`, ...(per.length > 1 ? per.map((n) => `${name(n.id)}: ${n.ts_errors.recent} in 5 min`) : [])].join("\n");
+  return (
+    <span className="ml-1.5 inline-flex items-center gap-0.5 font-mono text-[11px] text-amber-300" title={title} data-testid={`stream-ts-errors-${r.id}`}>
+      <AlertTriangle className="h-3 w-3" />{e.recent}
+    </span>
+  );
 }
 
 export function Streams({ created = false }) {
