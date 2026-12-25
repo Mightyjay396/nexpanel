@@ -190,7 +190,10 @@ func TestExtraPorts(t *testing.T) {
 
 // the extra ports are handed over to the next engine with the main ones (same names listenTCP looks for)
 func TestExtraPortsHandedOver(t *testing.T) {
-	t.Setenv("NP_ARCHIVE_DIR", t.TempDir()+"/archive")
+	// not t.TempDir: a goroutine of an earlier test may still write archive files there (cleanup "directory not empty")
+	d, _ := os.MkdirTemp("", "np-handover")
+	t.Cleanup(func() { os.RemoveAll(d) })
+	t.Setenv("NP_ARCHIVE_DIR", d+"/archive")
 	p := freePort(t)
 	edgeHTTP.mu.Lock()
 	old := edgeHTTP.srv
