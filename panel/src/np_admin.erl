@@ -382,6 +382,29 @@ handle(<<"POST">>, [<<"watch_logs">>, <<"clear">>], Req, U) ->
     np_util:ok(R, #{<<"deleted">> => N});
 handle(M, [<<"watch_logs">> | Rest], Req, _U) when (M =:= <<"POST">> andalso Rest =/= [<<"bulk">>]) orelse M =:= <<"PUT">> ->
     np_util:err(Req, 405, <<"Method not allowed">>);
+%% Movies / Series > Audio languages (np_audio) and the Viewers column
+handle(<<"GET">>, [<<"vod_audio">>], Req, _U) -> np_util:ok(Req, np_audio:status());
+handle(<<"PUT">>, [<<"vod_audio">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    Rules = np_audio:set_rules(B),
+    np_log:act(U, np_util:ip(R), <<"audio_rules">>, <<"movies">>, null, Rules),
+    np_util:ok(R, Rules);
+%% Quick tools > Link language categories
+handle(<<"GET">>, [<<"vod_audio">>, <<"import">>], Req, _U) -> np_util:ok(Req, np_audio:import_preview());
+handle(<<"POST">>, [<<"vod_audio">>, <<"import">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    try np_audio:import_apply(maps:get(<<"items">>, B, [])) of
+        Res -> np_log:act(U, np_util:ip(R), <<"audio_import">>, <<"categories">>, null, Res), np_util:ok(R, Res)
+    catch throw:M -> np_util:err(R, 400, M)
+    end;
+handle(<<"POST">>, [<<"vod_audio">>, A], Req, U) when A =:= <<"scan">>; A =:= <<"apply">> ->
+    {B, R} = np_util:body(Req),
+    Re = maps:get(<<"rescan">>, B, false) =:= true,
+    case case A of <<"scan">> -> np_audio:scan(#{rescan => Re}); _ -> np_audio:apply_now() end of
+        ok -> np_log:act(U, np_util:ip(R), <<"audio_", A/binary>>, <<"movies">>, null, #{<<"rescan">> => Re}), np_util:ok(R, #{<<"ok">> => true});
+        {error, M} -> np_util:err(R, 409, M)
+    end;
+handle(<<"GET">>, [<<"vod_viewers">>], Req, _U) -> np_util:ok(Req, np_audio:viewers());
 handle(<<"POST">>, [<<"watch_folders">>, Id, <<"scan">>], Req, U) ->
     np_watch:scan_now(np_util:int(Id)),
     np_log:act(U, np_util:ip(Req), <<"scan">>, <<"watch_folders">>, np_util:int(Id), #{}),

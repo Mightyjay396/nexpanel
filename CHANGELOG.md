@@ -3,6 +3,35 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.30
+
+### Added
+- **Movies / Series > Audio languages** (beta). Each server reads the audio tracks of its files (no FFmpeg). Rules per
+  language (any language, its name and tag): a movie with French and English tracks gets one entry per language, in
+  the category of each language ("Action" becomes "Action [FR]", "Action [EN]" is made from it, French first), with
+  the tag after its title and its TMDB info in that language. No transcoding and no copy of the file: each entry plays
+  the same file, with its language as the first and only audio track the apps see (the other tracks are hidden in the
+  file's track list, so apps that pick the highest bitrate, like IPTV Smarters, start in the right language). Options:
+  titles with one language too, series too, the language of the current categories, the language of tracks with no
+  language, new titles too (watch folder titles right away, the others every 6 hours). Bouquets follow.
+- **Movies / Series > Viewers column**: who watches each movie, episode and series now (like XC VM).
+- **Quick tools > Split movies by audio language**: every movie already added goes into the categories of its
+  languages with the rules above; movies left in a series category by an older panel go back to the movie category of
+  the same name.
+- **Audio languages is a 3-step assistant**: 1. tick the languages (full names and number of movies), 2. your
+  categories: any category can be mapped to a language (one written in its name, "Action FR", "EN | Action",
+  "VF Action", "Action (English)", is found; a linked one can be given another language), they are linked ("Action [FR]", "Action [EN]", the language can be corrected, two of the same language merged; their
+  titles keep their files and names and stay in that language, bouquets and watch folders follow), then the language
+  of the others, 3. the options in plain words and Apply. A new title of a watch folder of such a category stays in
+  its language.
+- **One file per language for the same movie**: a movie already in the panel in a language (from any watch folder) is
+  not added again in that language; a file in another language is added as that language's entry (no copy is made in a
+  language another file already has, the copy goes when the file of that language arrives).
+- **Watch folders > Categories > Split by audio language** (on by default): off, the folder's titles are not split.
+- **Watch folders > Categories > Audio language**: the tracks with no language of this folder's files count as this
+  language (instead of the one set in Audio languages), so an English or Spanish folder puts its titles in "Action [EN]"
+  or "Action [ES]" even when the files do not say their language.
+
 ## 1.6.29
 
 ### Fixed

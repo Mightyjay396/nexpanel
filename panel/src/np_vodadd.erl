@@ -358,7 +358,7 @@ movies_batch(Items, Cat) ->
 series_ids(Eps, Cat) ->
     ByName = lists:foldl(fun(E, M) -> K = string:lowercase(maps:get(<<"series">>, E)), maps:put(K, maps:get(K, M, E), M) end, #{}, Eps),
     maps:fold(fun(K, E, {M, N}) ->
-                      case np_db:row("SELECT id FROM series WHERE lower(name) = $1 ORDER BY id LIMIT 1", [K]) of
+                      case np_db:row("SELECT id FROM series WHERE audio_of IS NULL AND lower(CASE WHEN audio_lang <> '' THEN regexp_replace(name, ' \\[[^]]{1,12}\\]$', '') ELSE name END) = $1 ORDER BY id LIMIT 1", [K]) of
                           #{<<"id">> := Id} -> {M#{K => Id}, N};
                           undefined ->
                               {ok, 1, _, [{Id}]} = np_db:q("INSERT INTO series(name, poster, category_id, enabled) VALUES ($1, $2, $3, true) RETURNING id",

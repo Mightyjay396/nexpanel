@@ -178,7 +178,11 @@ add(F = #{<<"kind">> := <<"movie">>}, Path, Ctx = #{tmdb := Tmdb, lang := Lang, 
     Dup = case {G(<<"tmdb_id">>, null), maps:get(<<"duplicate_tmdb">>, F)} of
               {null, _} -> undefined;
               {_, true} -> undefined;
-              {Tm, false} -> np_db:row("SELECT id, source, server_id FROM movies WHERE tmdb_id = $1 ORDER BY id LIMIT 1", [Tm])
+              %% the same movie in this folder's language (its audio language, else the panel's for tracks with none): one
+              %% file per language, whatever the folder; in another language it is added (np_audio: no copy in a language
+              %% a file already has)
+              {Tm, false} -> np_db:row("SELECT id, source, server_id FROM movies WHERE tmdb_id = $1 AND audio_of IS NULL "
+                                       "AND ($2 = '' OR audio_lang IN ('', $2)) ORDER BY (audio_lang = $2) DESC, id LIMIT 1", [Tm, folder_lang(F)])
           end,
     {Cat, Bqs} = placement(F, D, Ctx),
     if
@@ -196,7 +200,7 @@ add(F = #{<<"kind">> := <<"movie">>}, Path, Ctx = #{tmdb := Tmdb, lang := Lang, 
                           maps:get(<<"server_id">>, F), maps:get(<<"id">>, F)]) of
                 {ok, 1, _, [{Mid}]} ->
                     is_map(D) andalso catch np_tmdb:save("movies", Mid, D, false),
-                    bouquets(<<"movie_ids">>, Mid, Bqs), {<<"imported">>, Name, Mid, <<>>};
+                    bouquets(<<"movie_ids">>, Mid, Bqs), np_audio:new_title(movies, Mid), {<<"imported">>, Name, Mid, <<>>};
                 _ -> {<<"failed">>, Name, null, <<"Could not be added">>}
             end
     end;
@@ -229,7 +233,7 @@ episode(F, Path, Ctx = #{lang := Lang, container := Cont}, Name, Season, Ep) ->
                                          [Sid, Season, Ep, maps:get(<<"title">>, E, <<>>), Path, Cont, maps:get(<<"plot">>, E, <<>>),
                                           maps:get(<<"duration_min">>, E, null), maps:get(<<"server_id">>, F), maps:get(<<"id">>, F),
                                           maps:get(<<"image">>, E, <<>>), maps:get(<<"rating">>, E, null), maps:get(<<"release_date">>, E, <<>>)]) of
-                                {ok, 1, _, [{EId}]} -> {<<"imported">>, Label2, EId, <<>>};
+                                {ok, 1, _, [{EId}]} -> np_audio:new_title(episodes, EId), {<<"imported">>, Label2, EId, <<>>};
                                 _ -> {<<"failed">>, Label2, null, <<"Could not be added">>}
                             end;
                         Old -> replace_or_keep(<<"episodes">>, F, Old, Path, Ctx, Label2)
@@ -267,6 +271,12 @@ no_match_msg(Title, null) -> <<"TMDB found nothing for \"", Title/binary, "\"">>
 no_match_msg(Title, Y) -> iolist_to_binary(["TMDB found nothing for \"", Title, "\" (", integer_to_binary(Y), ")"]).
 
 %% XC_VM auto upgrade: the same TMDB movie (or the same episode) again in a bigger file of the same server replaces the old file
+folder_lang(F) ->
+    case maps:get(<<"audio_lang">>, F, <<>>) of
+        L when is_binary(L), L =/= <<>> -> L;
+        _ -> case maps:get(<<"untagged">>, np_audio:rules(), <<>>) of U when is_binary(U) -> U; _ -> <<>> end
+    end.
+
 %% an item imported without a file on any NexPanel server (e.g. from XC_VM, file on its own server) is linked to this file
 replace_or_keep(Tab, F, #{<<"id">> := Id, <<"source">> := Old, <<"server_id">> := OSrv}, Path, #{sizes := Sizes, size := Size, container := Cont}, Name) ->
     Srv = maps:get(<<"server_id">>, F),
@@ -274,8 +284,10 @@ replace_or_keep(Tab, F, #{<<"id">> := Id, <<"source">> := Old, <<"server_id">> :
     Orphan = OSrv =:= null andalso not maps:is_key(Old, Sizes) andalso binary:first(<<Old/binary, "x">>) =:= $/,
     %% both files still there, in two different folders (two shows / movies TMDB mixes up): never swapped, the item keeps its file
     Elsewhere = OSrv =:= Srv andalso maps:is_key(Old, Sizes) andalso filename:dirname(Old) =/= filename:dirname(Path),
-    Take = fun() -> np_db:q(["UPDATE ", Tab, " SET source = $2, container = $3, server_id = $4, watch_folder_id = $5 WHERE id = $1"],
-                            [Id, Path, Cont, Srv, maps:get(<<"id">>, F)]) end,
+    Take = fun() -> R = np_db:q(["UPDATE ", Tab, " SET source = $2, container = $3, server_id = $4, watch_folder_id = $5, audio_tracks = NULL WHERE id = $1"],
+                                [Id, Path, Cont, Srv, maps:get(<<"id">>, F)]),
+                    %% the new file's audio tracks (np_audio: its language versions follow it)
+                    np_audio:new_title(binary_to_atom(Tab), Id), R end,
     if
         Orphan ->
             Take(), {<<"linked">>, Name, Id, <<"Existing item now played from this file">>};
@@ -346,9 +358,9 @@ series_id0(F, Name, Path, Ctx = #{tmdb := Tmdb, lang := Lang}) ->
             Same = case {G(<<"tmdb_id">>, null), maps:get(<<"duplicate_tmdb">>, F)} of
                        {_, true} -> undefined;
                        {Tm, false} ->
-                           ByTmdb = case Tm of null -> undefined; _ -> np_db:row("SELECT id, tmdb_id, name FROM series WHERE tmdb_id = $1 ORDER BY id LIMIT 1", [Tm]) end,
+                           ByTmdb = case Tm of null -> undefined; _ -> np_db:row("SELECT id, tmdb_id, name FROM series WHERE tmdb_id = $1 AND audio_of IS NULL ORDER BY id LIMIT 1", [Tm]) end,
                            case ByTmdb of
-                               undefined -> np_db:row("SELECT id, tmdb_id, name FROM series WHERE lower(name) IN (lower($1), lower($2)) AND ($3::int IS NULL OR tmdb_id IS NULL OR tmdb_id = $3) "
+                               undefined -> np_db:row("SELECT id, tmdb_id, name FROM series WHERE audio_of IS NULL AND lower(CASE WHEN audio_lang <> '' THEN regexp_replace(name, ' \\[[^]]{1,12}\\]$', '') ELSE name END) IN (lower($1), lower($2)) AND ($3::int IS NULL OR tmdb_id IS NULL OR tmdb_id = $3) "
                                                       "ORDER BY (tmdb_id IS NOT NULL) DESC, id LIMIT 1", [Name, G(<<"name">>, Name), Tm]);
                                Row -> Row
                            end

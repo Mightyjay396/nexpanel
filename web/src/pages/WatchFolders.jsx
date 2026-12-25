@@ -5,12 +5,14 @@ import ResourcePage, { useLookups } from "../Resource";
 import { Card, Go, IconBtn, PageHead, Tabs } from "../ui";
 import { GenreMap } from "./GenreMap";
 import { WatchLogs } from "./WatchLogs";
+import { NAMES } from "./VodAudio";
 
 const KINDS = [{ value: "movie", label: "Movies" }, { value: "series", label: "Series" }];
 const LANGS = [["fr-CA", "Français (Canada)"], ["fr-FR", "Français (France)"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["es-ES", "Español (España)"],
   ["es-MX", "Español (México)"], ["pt-BR", "Português (Brasil)"], ["pt-PT", "Português (Portugal)"], ["de-DE", "Deutsch"], ["it-IT", "Italiano"], ["nl-NL", "Nederlands"],
   ["pl-PL", "Polski"], ["ro-RO", "Română"], ["tr-TR", "Türkçe"], ["el-GR", "Ελληνικά"], ["ru-RU", "Русский"], ["ar-SA", "العربية"], ["hi-IN", "हिन्दी"],
   ["ja-JP", "日本語"], ["ko-KR", "한국어"], ["zh-CN", "中文"]].map(([value, label]) => ({ value, label }));
+const AUDIO = Object.entries(NAMES).map(([value, label]) => ({ value, label }));
 const TABS = [["details", "Details"], ["categories", "Categories"], ["bouquets", "Bouquets"], ["tmdb", "TMDB"], ["files", "Files"]];
 const EXTS = ["mp4", "mkv", "avi", "mpg", "flv", "3gp", "m4v", "wmv", "mov", "ts", "webm"].map((v) => ({ value: v, label: v }));
 const PAGE_TABS = [["folders", "Folders", FolderOpen], ["results", "Results", ListChecks]];
@@ -39,7 +41,7 @@ function Folders() {
   return (
     <ResourcePage compact lookups={lk} testid="watch-folders-list" title="Folders" sub="Scanned on their server; each file's format is read from the file itself, never from its name"
       endpoint="/admin/watch_folders" createLabel="Add watch folder" formTabs={TABS} modalWide
-      defaults={{ kind: "movie", server_id: 1, use_tmdb: true, scan_minutes: 60, enabled: true, bouquet_ids: [], fb_bouquet_ids: [], language: "",
+      defaults={{ kind: "movie", server_id: 1, use_tmdb: true, scan_minutes: 60, enabled: true, bouquet_ids: [], fb_bouquet_ids: [], language: "", audio_lang: "", audio_split: true,
         extensions: [], check_files: true, delete_missing: false, ignore_no_match: false, fallback_title: true, duplicate_tmdb: false, auto_upgrade: true, auto_subtitles: true, once: false, tvdb_fallback: true }}
       toForm={(r) => ({ ...r, genre_ready: r.genres_mapped > 0 || r.category_id || r.fb_category_id ? 1 : null })}
       toBody={({ genre_ready, ...f }) => f}
@@ -55,6 +57,9 @@ function Folders() {
         { key: "genre_ready", label: "Category mapping", required: true, type: "custom", tab: "categories",
           render: (v, set, l) => <GenreMap form={v} set={set} lookups={l} reloadLookups={reloadLk} /> },
         { key: "category_id", label: "Override category", type: "select", optionsFrom: catOpts, placeholder: "No override (use the genres)", hint: "Every file of this folder goes into this category, genres are ignored", tab: "categories" },
+        { key: "audio_split", label: "Audio language categories", type: "toggle", toggleLabel: "Split by audio language", hint: "On: each title goes into the categories of its audio languages (\"Action [FR]\", \"Action [EN]\"), with the rules of Movies › Audio languages. Off: one entry in its category. A movie already added in a language (by any folder) is not added again in that language.", tab: "categories" },
+        { key: "audio_lang", label: "Audio language", type: "select", options: AUDIO, placeholder: "Panel setting (Movies › Audio languages)", stringValue: true,
+          hint: "Tracks with no language in this folder's files count as this language, so its titles go into that language's categories (\"Action [EN]\"). The language must be ticked in Movies › Audio languages.", tab: "categories" },
         { key: "fb_category_id", label: "Fallback category", type: "select", optionsFrom: catOpts, placeholder: "No fallback", hint: "When no genre of the file has a category, or TMDB finds nothing", tab: "categories" },
         { key: "bouquet_ids", label: "Add to bouquets", type: "multiselect", optionsFrom: bqOpts, hint: "Always, on top of the bouquets of the genres", tab: "bouquets" },
         { key: "fb_bouquet_ids", label: "Fallback bouquets", type: "multiselect", optionsFrom: bqOpts, hint: "When neither this folder nor the genres give a bouquet", tab: "bouquets" },
@@ -76,7 +81,7 @@ function Folders() {
         { key: "path", label: "Path", className: "max-w-[260px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-300" title={r.path}>{r.path}</span> },
         { key: "kind", label: "Type", render: (r) => <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">{r.kind}</span> },
         { key: "category_id", label: "Categories", className: "max-w-[220px] truncate", render: (r) => <span className="text-[11px] text-slate-300" title={placement(r)} data-testid={`wf-categories-${r.id}`}>{placement(r)}</span> },
-        { key: "language", label: "Language", render: (r) => <span className="font-mono text-[11px] text-slate-400" data-testid={`wf-language-${r.id}`}>{r.language || "panel"}</span> },
+        { key: "language", label: "Language", render: (r) => <span className="font-mono text-[11px] text-slate-400" data-testid={`wf-language-${r.id}`}>{r.language || "panel"}{r.audio_lang ? ` · audio ${r.audio_lang}` : ""}</span> },
         { key: "item_count", label: "Items", render: (r) => <Go to={r.kind === "movie" ? `/movies?watch_folder_id=${r.id}` : "/series"} testid={`wf-items-${r.id}`} className="font-mono text-blue-300">{r.item_count}</Go> },
         { key: "last_scan", label: "Last scan", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.last_scan)}</span> },
         { key: "last_status", label: "Last scan result", className: "max-w-[260px] truncate", render: (r) => <span title={r.last_status} data-testid={`wf-status-${r.id}`} className={r.last_status.startsWith("Error") ? "text-[11px] text-rose-300" : "text-[11px] text-slate-400"}>{r.last_status || "never scanned"}</span> },

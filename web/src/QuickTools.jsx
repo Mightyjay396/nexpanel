@@ -24,6 +24,7 @@ export const QUICK_TOOLS = [
     ["tmdb_add_series", "Add TMDB info to series", "Series without TMDB info are matched by name (only empty fields are filled)."],
     ["tmdb_refresh_series", "Refresh TMDB info of series", "Series linked to TMDB get their poster, plot, rating and genre again."],
     ["rescan_watch_folders", "Scan every watch folder now", "New files are added without waiting for the next scan."],
+    ["vod_audio_migrate", "Split movies by audio language", "Every movie (and series, when ticked) goes into the categories of its audio languages, one entry per language, with the rules of Movies > Audio languages. New watch folder titles follow on their own."],
   ]],
   ["Lines", Users, [
     ["remove_expired_lines", "Delete expired lines", "Lines whose expiry date has passed (MAG / Enigma2 devices are in their own tools).", true],

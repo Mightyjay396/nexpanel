@@ -35,7 +35,8 @@ spec(<<"movies">>) ->
                         server_id, server_ids, provider_id, provider_ref],
       search => [id, name, source], filters => [enabled, provider_id, watch_folder_id, server_id], order => "t.id DESC", conds => [cat_cond()],
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT name FROM servers WHERE id = t.server_id) AS server_name, "
-               "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name"};
+               "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name, jsonb_array_length(CASE WHEN jsonb_typeof(t.audio_tracks) = 'array' THEN t.audio_tracks ELSE '[]' END) AS audio_count, "
+               "ARRAY(SELECT x->>'lang' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.audio_tracks) = 'array' THEN t.audio_tracks ELSE '[]' END) x) AS audio_langs"};
 spec(<<"series">>) ->
     #{t => "series", cols => [name, category_id, poster, plot, year, rating, genre, enabled, tmdb_id, original_name, backdrop, trailer, cast_names, director,
                         release_date, country, age_rating, episode_run_time, tmdb_language, category_ids, provider_id, provider_ref],
@@ -110,7 +111,8 @@ spec(<<"providers">>) ->
                "(SELECT count(*) FROM series WHERE provider_id = t.id) AS series_count, (SELECT name FROM source_proxies WHERE id = t.proxy_id) AS proxy_name"};
 spec(<<"watch_folders">>) ->
     #{t => "watch_folders", cols => [name, server_id, path, kind, category_id, fb_category_id, bouquet_ids, fb_bouquet_ids, language, use_tmdb, scan_minutes, enabled,
-                                     extensions, check_files, delete_missing, ignore_no_match, fallback_title, duplicate_tmdb, auto_upgrade, auto_subtitles, once, tvdb_fallback, recursive],
+                                     extensions, check_files, delete_missing, ignore_no_match, fallback_title, duplicate_tmdb, auto_upgrade, auto_subtitles, once, tvdb_fallback, recursive,
+                                     audio_lang, audio_split],
       search => [id, name, path], filters => [server_id, kind, enabled], order => "t.id",
       extra => ", (SELECT name FROM servers WHERE id = t.server_id) AS server_name, (SELECT name FROM categories WHERE id = t.category_id) AS category_name, "
                "(SELECT name FROM categories WHERE id = t.fb_category_id) AS fb_category_name, "

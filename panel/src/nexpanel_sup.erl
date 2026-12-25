@@ -13,6 +13,7 @@ init([]) ->
         #{id => np_stats, start => {np_stats, start_link, []}},
         #{id => np_epg, start => {np_epg, start_link, []}},
         #{id => np_watch, start => {np_watch, start_link, []}},
+        #{id => np_audio, start => {np_audio, start_link, []}},
         #{id => np_backup, start => {np_backup, start_link, []}},
         #{id => np_dbbackup, start => {np_dbbackup, start_link, []}},
         #{id => np_pg, start => {pg, start_link, [np_links]}},

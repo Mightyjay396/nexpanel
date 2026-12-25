@@ -6,7 +6,7 @@
 -define(KEYS, [<<"restart_all_streams">>, <<"restart_online_streams">>, <<"restart_down_streams">>, <<"restart_missing_codecs">>,
                <<"start_offline_streams">>, <<"stop_online_streams">>, <<"stop_down_streams">>,
                <<"delete_duplicate_vod">>, <<"replace_movie_years">>, <<"replace_series_years">>, <<"tmdb_add_movies">>, <<"tmdb_refresh_movies">>,
-               <<"tmdb_add_series">>, <<"tmdb_refresh_series">>, <<"rescan_watch_folders">>,
+               <<"tmdb_add_series">>, <<"tmdb_refresh_series">>, <<"rescan_watch_folders">>, <<"vod_audio_migrate">>,
                <<"remove_expired_lines">>, <<"remove_trial_lines">>, <<"remove_expired_trial_lines">>, <<"block_trial_lines">>,
                <<"unblock_trial_lines">>, <<"flush_ip_locks">>, <<"flush_ua_locks">>, <<"flush_country_locks">>, <<"kill_all_connections">>,
                <<"remove_expired_devices">>, <<"remove_trial_devices">>, <<"flush_device_locks">>,
@@ -84,8 +84,8 @@ tool(<<"stop_down_streams">>) ->
 
 tool(<<"delete_duplicate_vod">>) ->
     %% same source = same file or link: the oldest copy stays (bouquets keep it)
-    M = ids("SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY source ORDER BY id) rn FROM movies WHERE btrim(source) <> '') x WHERE rn > 1", []),
-    E = ids("SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY series_id, source ORDER BY id) rn FROM episodes WHERE btrim(source) <> '') x WHERE rn > 1", []),
+    M = ids("SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY source ORDER BY id) rn FROM movies WHERE btrim(source) <> '' AND audio_of IS NULL) x WHERE rn > 1", []),
+    E = ids("SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY series_id, source ORDER BY id) rn FROM episodes WHERE btrim(source) <> '' AND audio_of IS NULL) x WHERE rn > 1", []),
     _ = M =/= [] andalso q("UPDATE bouquets SET movie_ids = ARRAY(SELECT x FROM unnest(movie_ids) WITH ORDINALITY u(x, i) WHERE NOT x = ANY($1::bigint[]) ORDER BY i) "
                            "WHERE movie_ids && $1::bigint[]", [M]) >= 0,
     Nm = case M of [] -> 0; _ -> q("DELETE FROM movies WHERE id = ANY($1::bigint[])", [M]) end,
@@ -102,6 +102,10 @@ tool(<<"rescan_watch_folders">>) ->
     Ids = ids("SELECT id FROM watch_folders", []),
     [np_watch:scan_now(I) || I <- Ids],
     ok(length(Ids), [n(length(Ids)), " watch folder(s) are being scanned"]);
+
+tool(<<"vod_audio_migrate">>) ->
+    N = np_audio:migrate(),
+    ok(N, [n(N), " title(s): the files not read yet are read, then every title goes into its language categories (progress: Movies > Audio languages)"]);
 
 tool(<<"remove_expired_lines">>) -> N = delete_lines("l.expires_at < now()" ++ no_device()), ok(N, [n(N), " expired line(s) deleted"]);
 tool(<<"remove_trial_lines">>) -> N = delete_lines("l.is_trial" ++ no_device()), ok(N, [n(N), " trial line(s) deleted"]);

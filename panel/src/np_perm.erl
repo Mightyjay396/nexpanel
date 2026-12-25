@@ -41,6 +41,8 @@ need([<<"tmdb">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>];
 need([<<"vod_m3u">> | _]) -> [<<"movies">>, <<"series">>];
 need([<<"list_import">> | _]) -> [<<"streams">>, <<"movies">>, <<"series">>];
 need([<<"vod_container">> | _]) -> [<<"movies">>, <<"series">>];
+need([<<"vod_audio">> | _]) -> [<<"movies">>, <<"series">>];
+need([<<"vod_viewers">>]) -> [<<"movies">>, <<"series">>];
 need([<<"vod_files">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>];
 need([<<"vod_browse">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>, <<"streams">>];
 need([<<"playlist_folder">> | _]) -> [<<"streams">>];

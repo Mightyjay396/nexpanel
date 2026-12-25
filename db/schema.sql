@@ -415,8 +415,6 @@ ALTER TABLE series ADD COLUMN IF NOT EXISTS watch_folder_id bigint REFERENCES wa
 ALTER TABLE series ADD COLUMN IF NOT EXISTS folder_name text NOT NULL DEFAULT '';
 ALTER TABLE episodes ADD COLUMN IF NOT EXISTS server_id bigint REFERENCES servers(id) ON DELETE SET NULL;
 ALTER TABLE episodes ADD COLUMN IF NOT EXISTS watch_folder_id bigint REFERENCES watch_folders(id) ON DELETE SET NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS movies_local_file_key ON movies(server_id, source) WHERE server_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS episodes_local_file_key ON episodes(server_id, source) WHERE server_id IS NOT NULL;
 -- a link already added (the list imports): found without reading the whole table (hash: a link of any length)
 CREATE INDEX IF NOT EXISTS movies_source_hash ON movies USING hash (source);
 CREATE INDEX IF NOT EXISTS episodes_source_hash ON episodes USING hash (source);
@@ -1546,3 +1544,311 @@ DELETE FROM panel_log WHERE created_at < now() - interval '14 days';
 INSERT INTO settings(key, value) VALUES ('hls_read_native', 'true') ON CONFLICT (key) DO NOTHING;
 -- 1.6.26: Backups > Keep a copy on every server (the panel backups also sent to the other servers), off by default
 INSERT INTO settings(key, value) VALUES ('backup_copy_servers', 'false') ON CONFLICT (key) DO NOTHING;
+-- 1.6.30: VOD audio languages (Movies / Series > Audio languages): the audio tracks the engine read in each file, and
+-- language versions: a title with a language of the rules goes into that language's category ("Action French"), one
+-- entry per language (the original + copies that follow it, audio_of), each played with its language as the first track
+ALTER TABLE movies ADD COLUMN IF NOT EXISTS audio_tracks jsonb, ADD COLUMN IF NOT EXISTS audio_lang text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS audio_of bigint REFERENCES movies(id) ON DELETE CASCADE;
+ALTER TABLE episodes ADD COLUMN IF NOT EXISTS audio_tracks jsonb, ADD COLUMN IF NOT EXISTS audio_lang text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS audio_of bigint REFERENCES episodes(id) ON DELETE CASCADE;
+ALTER TABLE series ADD COLUMN IF NOT EXISTS audio_lang text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS audio_of bigint REFERENCES series(id) ON DELETE CASCADE;
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS audio_of bigint REFERENCES categories(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS audio_lang text NOT NULL DEFAULT '';
+-- a category / title whose language was given by Quick tools > Link language categories: the rules keep it as it is
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS audio_own boolean NOT NULL DEFAULT false;
+ALTER TABLE movies ADD COLUMN IF NOT EXISTS audio_own boolean NOT NULL DEFAULT false;
+ALTER TABLE series ADD COLUMN IF NOT EXISTS audio_own boolean NOT NULL DEFAULT false;
+-- a watch folder's audio language: the tracks with no language of its files count as that language (rules: untagged)
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS audio_lang text NOT NULL DEFAULT '';
+-- off: this folder's titles are not split by audio language (one entry, in its category, in the folder's audio language)
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS audio_split boolean NOT NULL DEFAULT true;
+CREATE INDEX IF NOT EXISTS movies_audio_of ON movies(audio_of) WHERE audio_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS episodes_audio_of ON episodes(audio_of) WHERE audio_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS series_audio_of ON series(audio_of) WHERE audio_of IS NOT NULL;
+-- one entry per file on a server, its language versions apart (same file, other first track)
+DROP INDEX IF EXISTS movies_local_file_key;
+DROP INDEX IF EXISTS episodes_local_file_key;
+CREATE UNIQUE INDEX IF NOT EXISTS movies_local_file_one ON movies(server_id, source) WHERE server_id IS NOT NULL AND audio_of IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS episodes_local_file_one ON episodes(server_id, source) WHERE server_id IS NOT NULL AND audio_of IS NULL;
+INSERT INTO settings(key, value) VALUES ('vod_audio', '{"langs": [], "single": true, "auto": true}') ON CONFLICT (key) DO NOTHING;
+-- the languages of the rules in these tracks: the default track's first, then in the file's order
+-- a track's language; a track without one (or one the engine could not read, like "french") counts as language u
+CREATE OR REPLACE FUNCTION np_audio_wu(wf bigint, u text) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT coalesce(nullif((SELECT audio_lang FROM watch_folders WHERE id = wf), ''), u) $$;
+CREATE OR REPLACE FUNCTION np_audio_tl(x jsonb, u text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN coalesce(x->>'lang', '') ~ '^[a-z]{2}$' THEN x->>'lang' ELSE coalesce(u, '') END $$;
+DROP FUNCTION IF EXISTS np_audio_langs(jsonb, text[]);
+CREATE OR REPLACE FUNCTION np_audio_langs(t jsonb, codes text[], u text DEFAULT '') RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
+  SELECT coalesce(array_agg(l ORDER BY k), '{}') FROM (
+    SELECT np_audio_tl(x, u) AS l, min(CASE WHEN (x->>'def')::boolean THEN 0 ELSE 1000 END + i) AS k
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t) = 'array' THEN t ELSE '[]' END) WITH ORDINALITY a(x, i)
+    WHERE np_audio_tl(x, u) = ANY(codes) GROUP BY 1) z $$;
+-- category C of language L (C itself when there is none); the category a language category was made from
+-- category C of language L: C itself when it is in L ("Current categories are in"), else the one made from it (C when there is none)
+CREATE OR REPLACE FUNCTION np_audio_cat(c bigint, l text) RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN l = '' OR c IS NULL THEN c WHEN EXISTS (SELECT 1 FROM categories WHERE id = c AND audio_of IS NULL AND audio_lang = l) THEN c
+              ELSE coalesce((SELECT id FROM categories WHERE audio_of = c AND audio_lang = l ORDER BY id LIMIT 1), c) END $$;
+-- a category's name without the language tag the rules gave it ("Action [FR]" -> "Action")
+CREATE OR REPLACE FUNCTION np_audio_bname(n text, l text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN l <> '' THEN regexp_replace(n, ' \[[^]]*\]$', '') ELSE n END $$;
+-- watch folder genres -> category: "Action [FR]" (the current language's categories) is the "Action" of the genre
+CREATE OR REPLACE FUNCTION np_genre_cat(p_kind text, p_names text[]) RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT s.id FROM categories s, LATERAL (SELECT np_norm(np_audio_bname(s.name, s.audio_lang)) AS n) x
+  WHERE s.kind = p_kind AND s.audio_of IS NULL AND EXISTS (SELECT 1 FROM unnest(p_names) g WHERE np_norm(g) <> '' AND (x.n = np_norm(g) OR x.n LIKE '%' || np_norm(g)))
+  ORDER BY (x.n IN (SELECT np_norm(g) FROM unnest(p_names) g)) DESC, s.sort, s.id LIMIT 1 $$;
+-- a title in a category of the other kind (movies in a series category, from older panels): the category of its kind with the same name
+CREATE OR REPLACE FUNCTION np_audio_kindcat(c bigint, k text) RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT x.id FROM categories o, categories x WHERE o.id = c AND o.kind <> k AND x.kind = k AND x.audio_of IS NULL
+                     AND np_norm(np_audio_bname(x.name, x.audio_lang)) = np_norm(np_audio_bname(o.name, CASE WHEN o.audio_of IS NULL THEN o.audio_lang ELSE 'x' END))
+                   ORDER BY x.sort, x.id LIMIT 1), c) $$;
+CREATE OR REPLACE FUNCTION np_audio_orig(c bigint) RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT audio_of FROM categories WHERE id = c AND audio_lang <> ''), c) $$;
+CREATE OR REPLACE FUNCTION np_audio_cats(cs bigint[], l text) RETURNS bigint[] LANGUAGE sql STABLE AS $$
+  SELECT coalesce(array_agg(np_audio_cat(x, l) ORDER BY o), '{}') FROM unnest(cs) WITH ORDINALITY u(x, o) $$;
+-- copy columns: every column but these (a copy keeps its own id, title, categories, language)
+CREATE OR REPLACE FUNCTION np_audio_cols(t text, skip text[]) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) FROM information_schema.columns
+  WHERE table_schema = current_schema() AND table_name = t AND NOT column_name = ANY(skip) $$;
+-- the rules applied to the movies (k 'movie') or series (k 'series') with ids lo..hi; k 'cleanup': empty language categories go
+CREATE OR REPLACE FUNCTION np_audio_apply(k text, rules jsonb, lo bigint, hi bigint) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  codes text[] := ARRAY(SELECT x->>'code' FROM jsonb_array_elements(coalesce(rules->'langs', '[]')) x WHERE coalesce(x->>'code', '') <> '');
+  single boolean := coalesce((rules->>'single')::boolean, true);
+  keep text := coalesce(rules->>'keep', '');
+  untag text := coalesce(rules->>'untagged', '');
+  base text := coalesce(rules->>'base', '');
+  btag text;
+  tbl text := CASE k WHEN 'movie' THEN 'movies' ELSE 'series' END;
+  bq text := CASE k WHEN 'movie' THEN 'movie' ELSE 'series' END;
+  skip text[] := ARRAY['id', 'name', 'category_id', 'category_ids', 'audio_of', 'audio_lang', 'audio_tracks', 'created_at', 'import_ref',
+                       'provider_id', 'provider_ref', 'watch_folder_id', 'folder_name'];
+  eskip text[] := ARRAY['id', 'series_id', 'audio_of', 'audio_lang', 'audio_tracks', 'created_at', 'import_ref', 'watch_folder_id'];
+  -- TMDB info in the copy's own language (not the original's) once the title is matched
+  loc text[] := ARRAY['poster', 'plot', 'genre', 'backdrop', 'trailer', 'tmdb_language'];
+  eloc text[] := ARRAY['title', 'plot', 'image'];
+  cols text; vcols text; ccols text; scols text; n int; up int := 0; added int := 0; gone int := 0; tm jsonb;
+BEGIN
+  IF k = 'cleanup' THEN
+    -- a language category nothing is in any more (a movie may be in a series category: both tables, whatever the kind)
+    DELETE FROM categories z WHERE z.audio_lang <> '' AND NOT EXISTS (SELECT 1 FROM categories v WHERE v.audio_of = z.id)
+      AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.category_id = z.id OR m.category_ids @> ARRAY[z.id])
+      AND NOT EXISTS (SELECT 1 FROM series s WHERE s.category_id = z.id OR s.category_ids @> ARRAY[z.id]);
+    GET DIAGNOSTICS gone = ROW_COUNT;
+    UPDATE bouquets b SET movie_cats = ARRAY(SELECT x FROM unnest(b.movie_cats) WITH ORDINALITY u(x, o) WHERE EXISTS (SELECT 1 FROM categories c WHERE c.id = x) ORDER BY o),
+      series_cats = ARRAY(SELECT x FROM unnest(b.series_cats) WITH ORDINALITY u(x, o) WHERE EXISTS (SELECT 1 FROM categories c WHERE c.id = x) ORDER BY o)
+    WHERE EXISTS (SELECT 1 FROM unnest(b.movie_cats || b.series_cats) x WHERE NOT EXISTS (SELECT 1 FROM categories c WHERE c.id = x));
+    RETURN jsonb_build_object('categories_removed', gone);
+  END IF;
+  CREATE TEMP TABLE IF NOT EXISTS np_ar(code text PRIMARY KEY, label text, tag text, ord int) ON COMMIT DROP;
+  CREATE TEMP TABLE IF NOT EXISTS np_ap(id bigint PRIMARY KEY, base text, cat bigint, cats bigint[], langs text[]) ON COMMIT DROP;
+  TRUNCATE np_ar, np_ap;
+  INSERT INTO np_ar SELECT DISTINCT ON (x->>'code') x->>'code', coalesce(nullif(x->>'label', ''), x->>'code'), coalesce(nullif(x->>'tag', ''), upper(x->>'code')), i::int
+    FROM jsonb_array_elements(coalesce(rules->'langs', '[]')) WITH ORDINALITY a(x, i) WHERE coalesce(x->>'code', '') <> '' ORDER BY x->>'code', i;
+  IF NOT base = ANY(codes) THEN base := ''; END IF;
+  btag := (SELECT tag FROM np_ar WHERE code = base);
+  IF cardinality(codes) > 0 THEN
+    EXECUTE format('UPDATE %1$I t SET category_id = np_audio_kindcat(t.category_id, %2$L), '
+                   'category_ids = ARRAY(SELECT np_audio_kindcat(x, %2$L) FROM unnest(t.category_ids) WITH ORDINALITY u(x, o) ORDER BY o) '
+                   'WHERE t.audio_of IS NULL AND t.id BETWEEN $1 AND $2 AND EXISTS (SELECT 1 FROM categories c WHERE c.id = ANY(t.category_id || t.category_ids) AND c.kind <> %2$L) '
+                   'AND (t.category_id, t.category_ids) IS DISTINCT FROM (np_audio_kindcat(t.category_id, %2$L), '
+                   'ARRAY(SELECT np_audio_kindcat(x, %2$L) FROM unnest(t.category_ids) WITH ORDINALITY u(x, o) ORDER BY o))', tbl, k) USING lo, hi;
+  END IF;
+  IF k = 'movie' THEN
+    INSERT INTO np_ap SELECT m.id, CASE WHEN m.audio_lang <> '' THEN regexp_replace(m.name, ' \[[^]]{1,12}\]$', '') ELSE m.name END,
+      np_audio_orig(m.category_id), ARRAY(SELECT np_audio_orig(x) FROM unnest(m.category_ids) WITH ORDINALITY u(x, o) ORDER BY o), CASE WHEN np_audio_wu(m.watch_folder_id, untag) = ANY(codes) AND jsonb_typeof(m.audio_tracks) = 'array' AND jsonb_array_length(m.audio_tracks) = 0
+        THEN ARRAY[np_audio_wu(m.watch_folder_id, untag)] ELSE np_audio_langs(m.audio_tracks, codes, np_audio_wu(m.watch_folder_id, untag)) END -- no track read (AVI, TS): as a track without a language
+    FROM movies m WHERE m.audio_of IS NULL AND NOT m.audio_own AND m.id BETWEEN lo AND hi AND (m.audio_tracks IS NOT NULL OR m.audio_lang <> '');
+  ELSE
+    INSERT INTO np_ap SELECT s.id, CASE WHEN s.audio_lang <> '' THEN regexp_replace(s.name, ' \[[^]]{1,12}\]$', '') ELSE s.name END,
+      np_audio_orig(s.category_id), ARRAY(SELECT np_audio_orig(x) FROM unnest(s.category_ids) WITH ORDINALITY u(x, o) ORDER BY o),
+      coalesce((SELECT array_agg(l ORDER BY c DESC, kk) FROM (SELECT np_audio_tl(x, np_audio_wu(e.watch_folder_id, untag)) AS l, count(DISTINCT e.id) AS c, min(CASE WHEN (x->>'def')::boolean THEN 0 ELSE 1000 END + i) AS kk
+        FROM episodes e, jsonb_array_elements(CASE WHEN jsonb_typeof(e.audio_tracks) = 'array' THEN e.audio_tracks ELSE '[]' END) WITH ORDINALITY a(x, i)
+        WHERE e.series_id = s.id AND e.audio_of IS NULL AND np_audio_tl(x, np_audio_wu(e.watch_folder_id, untag)) = ANY(codes) GROUP BY 1) z), '{}')
+    FROM series s WHERE s.audio_of IS NULL AND NOT s.audio_own AND s.id BETWEEN lo AND hi
+      AND (s.audio_lang <> '' OR EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = s.id AND e.audio_tracks IS NOT NULL));
+  END IF;
+  -- the language that keeps the current entry (favourites, history), else the file's default track
+  UPDATE np_ap SET langs = keep || array_remove(langs, keep) WHERE keep <> '' AND keep = ANY(langs) AND langs[1] <> keep;
+  UPDATE np_ap SET langs = '{}' WHERE cardinality(langs) = 1 AND NOT single;
+  IF k = 'movie' THEN
+    -- a language another file of the same movie already has (another watch folder): no copy in it, that file's movie
+    -- is the one of that language; the copies of other movies in this one's language go
+    UPDATE np_ap a SET langs = a.langs[1:1] || ARRAY(SELECT l FROM unnest(a.langs[2:]) WITH ORDINALITY u(l, o) WHERE NOT EXISTS (
+        SELECT 1 FROM movies m JOIN movies x ON x.tmdb_id = m.tmdb_id AND x.id <> m.id AND x.audio_of IS NULL
+        WHERE m.id = a.id AND coalesce((SELECT b.langs[1] FROM np_ap b WHERE b.id = x.id), nullif(x.audio_lang, '')) = l) ORDER BY o)
+    WHERE cardinality(a.langs) > 1
+      AND EXISTS (SELECT 1 FROM movies m JOIN movies x ON x.tmdb_id = m.tmdb_id AND x.id <> m.id AND x.audio_of IS NULL WHERE m.id = a.id);
+    DELETE FROM movies c USING np_ap a, movies m WHERE m.id = a.id AND m.tmdb_id IS NOT NULL AND c.tmdb_id = m.tmdb_id
+      AND c.audio_of IS NOT NULL AND c.audio_of <> a.id AND c.audio_lang = a.langs[1];
+    GET DIAGNOSTICS n = ROW_COUNT; gone := gone + n;
+  END IF;
+  -- "Current categories are in": the existing categories are that language's ("Action" -> "Action [FR]", same category);
+  -- another language (or none) puts them back
+  UPDATE categories z SET name = np_audio_bname(z.name, z.audio_lang), audio_lang = ''
+  WHERE z.kind = k AND z.audio_of IS NULL AND z.audio_lang <> '' AND z.audio_lang <> base AND NOT z.audio_own;
+  IF base <> '' THEN
+    UPDATE categories z SET audio_lang = base, name = np_audio_bname(z.name, z.audio_lang) || ' [' || btag || ']'
+    WHERE z.kind = k AND z.audio_of IS NULL AND (z.audio_lang = base OR (z.audio_lang = '' AND z.id IN (SELECT unnest(a.cat || a.cats) FROM np_ap a)))
+      AND (z.audio_lang, z.name) IS DISTINCT FROM (base, np_audio_bname(z.name, z.audio_lang) || ' [' || btag || ']');
+  END IF;
+  -- the language categories, made from the original ones, and followed by the bouquets that follow the original
+  INSERT INTO categories(kind, name, sort, audio_of, audio_lang, is_adult)
+  SELECT DISTINCT ON (c.id, r.code) c.kind, np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']', r.ord * 100000 + c.sort, c.id, r.code, c.is_adult
+  FROM np_ap a CROSS JOIN LATERAL unnest(a.cat || a.cats) u(cid) JOIN categories c ON c.id = u.cid JOIN np_ar r ON r.code = ANY(a.langs)
+  WHERE c.audio_lang IS DISTINCT FROM r.code AND NOT EXISTS (SELECT 1 FROM categories z WHERE z.audio_of = c.id AND z.audio_lang = r.code);
+  -- "Action [FR]": the original's name and the language's tag (both may change); the categories of the first language
+  -- of the rules first, each language in the order of the original categories
+  UPDATE categories z SET name = np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']', sort = r.ord * 100000 + c.sort FROM categories c, np_ar r
+  WHERE z.audio_of = c.id AND z.audio_lang = r.code AND z.kind = c.kind
+    AND (z.name, z.sort) IS DISTINCT FROM (np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']', r.ord * 100000 + c.sort);
+  EXECUTE format('UPDATE bouquets b SET %1$I = b.%1$I || x.ids FROM (SELECT b2.id, array_agg(z.id ORDER BY z.id) AS ids FROM bouquets b2 '
+                 'JOIN categories z ON z.audio_of = ANY(b2.%1$I) AND z.kind = %2$L AND z.audio_lang <> '''' AND NOT z.id = ANY(b2.%1$I) GROUP BY b2.id) x WHERE b.id = x.id',
+                 bq || '_cats', k);
+  -- the original: the first language (none: back to its own title and categories)
+  EXECUTE format('UPDATE %I m SET name = p.name, category_id = p.cat, category_ids = p.cats, audio_lang = p.lang FROM ('
+                 'SELECT a.id, CASE WHEN cardinality(a.langs) = 0 THEN a.base ELSE a.base || '' ['' || (SELECT tag FROM np_ar WHERE code = a.langs[1]) || '']'' END AS name, '
+                 'np_audio_cat(a.cat, coalesce(a.langs[1], '''')) AS cat, np_audio_cats(a.cats, coalesce(a.langs[1], '''')) AS cats, coalesce(a.langs[1], '''') AS lang FROM np_ap a) p '
+                 'WHERE m.id = p.id AND (m.name, m.category_id, m.category_ids, m.audio_lang) IS DISTINCT FROM (p.name, p.cat, p.cats, p.lang)', tbl);
+  GET DIAGNOSTICS up = ROW_COUNT;
+  -- copies: one per other language, gone with their language
+  EXECUTE format('DELETE FROM %I c WHERE c.audio_of BETWEEN $1 AND $2 AND NOT EXISTS (SELECT 1 FROM np_ap a WHERE a.id = c.audio_of AND c.audio_lang = ANY(a.langs[2:]))', tbl) USING lo, hi;
+  GET DIAGNOSTICS n = ROW_COUNT; gone := gone + n;
+  cols := np_audio_cols(tbl, skip);
+  SELECT string_agg('m.' || x, ', '), string_agg('v.' || x, ', '),
+         string_agg(CASE WHEN x = ANY(loc) THEN format('CASE WHEN m.tmdb_id IS NULL THEN m.%1$s ELSE c2.%1$s END AS %1$s', x) ELSE 'm.' || x END, ', ')
+    INTO ccols, vcols, scols FROM unnest(string_to_array(cols, ', ')) x;
+  EXECUTE format('INSERT INTO %1$I (%2$s, name, category_id, category_ids, audio_of, audio_lang) '
+                 'SELECT %3$s, a.base || '' ['' || r.tag || '']'', np_audio_cat(a.cat, r.code), np_audio_cats(a.cats, r.code), m.id, r.code '
+                 'FROM np_ap a JOIN %1$I m ON m.id = a.id JOIN np_ar r ON r.code = ANY(a.langs[2:]) '
+                 'WHERE NOT EXISTS (SELECT 1 FROM %1$I c WHERE c.audio_of = m.id AND c.audio_lang = r.code)', tbl, cols, ccols);
+  GET DIAGNOSTICS added = ROW_COUNT;
+  -- the copies follow the original (TMDB info, file, servers, on / off)
+  EXECUTE format('UPDATE %1$I c SET (%2$s, name, category_id, category_ids) = (%3$s, v._name, v._cat, v._cats) FROM ('
+                 'SELECT c2.id AS _cid, %4$s, CASE WHEN m.tmdb_id IS NULL THEN a.base ELSE regexp_replace(c2.name, '' \[[^]]{1,12}\]$'', '''') END '
+                 '|| '' ['' || r.tag || '']'' AS _name, np_audio_cat(a.cat, r.code) AS _cat, np_audio_cats(a.cats, r.code) AS _cats '
+                 'FROM %1$I c2 JOIN np_ap a ON a.id = c2.audio_of JOIN %1$I m ON m.id = a.id JOIN np_ar r ON r.code = c2.audio_lang) v '
+                 'WHERE c.id = v._cid AND ROW(%5$s, c.name, c.category_id, c.category_ids)::text IS DISTINCT FROM ROW(%3$s, v._name, v._cat, v._cats)::text',
+                 tbl, cols, vcols, scols, replace(vcols, 'v.', 'c.'));
+  GET DIAGNOSTICS n = ROW_COUNT; up := up + n;
+  IF k = 'series' THEN
+    -- episodes: the original's in the series' first language when they have it; the copy series get the episodes having theirs
+    UPDATE episodes e SET audio_lang = v.l FROM (SELECT e2.id, CASE WHEN cardinality(a.langs) > 0 AND a.langs[1] = ANY(np_audio_langs(e2.audio_tracks, codes, np_audio_wu(e2.watch_folder_id, untag)))
+      THEN a.langs[1] ELSE '' END AS l FROM episodes e2 JOIN np_ap a ON a.id = e2.series_id WHERE e2.audio_of IS NULL) v WHERE e.id = v.id AND e.audio_lang <> v.l;
+    DELETE FROM episodes c USING episodes pe, np_ap a WHERE c.audio_of = pe.id AND pe.series_id = a.id AND NOT c.audio_lang = ANY(np_audio_langs(pe.audio_tracks, codes, np_audio_wu(pe.watch_folder_id, untag)));
+    cols := np_audio_cols('episodes', eskip);
+    SELECT string_agg('pe.' || x, ', '), string_agg('v.' || x, ', '),
+           string_agg(CASE WHEN x = ANY(eloc) THEN format('CASE WHEN so.tmdb_id IS NULL THEN pe.%1$s ELSE c2.%1$s END AS %1$s', x) ELSE 'pe.' || x END, ', ')
+      INTO ccols, vcols, scols FROM unnest(string_to_array(cols, ', ')) x;
+    EXECUTE format('INSERT INTO episodes (%1$s, series_id, audio_of, audio_lang) SELECT %2$s, cs.id, pe.id, cs.audio_lang '
+                   'FROM np_ap a JOIN series cs ON cs.audio_of = a.id JOIN episodes pe ON pe.series_id = a.id AND pe.audio_of IS NULL '
+                   'WHERE cs.audio_lang = ANY(np_audio_langs(pe.audio_tracks, $1, np_audio_wu(pe.watch_folder_id, $2))) AND NOT EXISTS (SELECT 1 FROM episodes c WHERE c.audio_of = pe.id AND c.series_id = cs.id) '
+                   'ON CONFLICT DO NOTHING', cols, ccols) USING codes, untag;
+    GET DIAGNOSTICS n = ROW_COUNT; added := added + n;
+    EXECUTE format('UPDATE episodes c SET (%1$s) = (%2$s) FROM (SELECT c2.id AS _cid, %3$s FROM episodes c2 JOIN episodes pe ON pe.id = c2.audio_of '
+                   'JOIN np_ap a ON a.id = pe.series_id JOIN series so ON so.id = a.id) v '
+                   'WHERE c.id = v._cid AND ROW(%4$s)::text IS DISTINCT FROM ROW(%2$s)::text', cols, vcols, scols, replace(vcols, 'v.', 'c.'));
+    GET DIAGNOSTICS n = ROW_COUNT; up := up + n;
+  END IF;
+  -- bouquets holding the original hold its copies too
+  EXECUTE format('UPDATE bouquets b SET %1$I = b.%1$I || x.ids FROM (SELECT b2.id, array_agg(c.id ORDER BY c.id) AS ids FROM bouquets b2 '
+                 'JOIN %2$I c ON c.audio_of = ANY(b2.%1$I) AND NOT c.id = ANY(b2.%1$I) WHERE c.audio_of BETWEEN $1 AND $2 GROUP BY b2.id) x WHERE b.id = x.id',
+                 bq || '_ids', tbl) USING lo, hi;
+  -- matched titles in a language version take TMDB in that language: the ids to fetch again (np_audio)
+  EXECUTE format('WITH x AS (UPDATE %1$I t SET tmdb_language = t.audio_lang WHERE t.tmdb_id IS NOT NULL AND t.audio_lang <> '''' '
+                 'AND (t.id IN (SELECT id FROM np_ap) OR t.audio_of BETWEEN $1 AND $2) '
+                 'AND split_part(replace(coalesce(nullif(t.tmdb_language, ''''), (SELECT value #>> ''{}'' FROM settings WHERE key = ''tmdb_language''), ''''), ''_'', ''-''), ''-'', 1) <> t.audio_lang '
+                 'RETURNING t.id) SELECT coalesce(jsonb_agg(id), ''[]'') FROM x', tbl)
+    INTO tm USING lo, hi;
+  RETURN jsonb_build_object('updated', up, 'added', added, 'removed', gone, 'tmdb', tm);
+END $f$;
+
+-- Quick tools > Link language categories (panels whose categories already hold one language: "Action FR", "EN | Action"):
+-- each category given a language becomes that language's ("Action [FR]"); the ones of the same name are linked (to the
+-- one already linked, else the one in the rules' "current categories" language, else the first), two of the same
+-- language are merged. Their titles keep their files and names and stay in that language (audio_own).
+CREATE OR REPLACE FUNCTION np_arr_swap(a bigint[], f bigint, t bigint) RETURNS bigint[] LANGUAGE sql IMMUTABLE AS $$
+  SELECT coalesce(array_agg(x ORDER BY o), '{}') FROM (SELECT x, min(o) AS o FROM unnest(array_replace(a, f, t)) WITH ORDINALITY u(x, o) GROUP BY x) z $$;
+CREATE OR REPLACE FUNCTION np_cat_merge(f bigint, t bigint) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE movies SET category_id = t WHERE category_id = f;
+  UPDATE series SET category_id = t WHERE category_id = f;
+  UPDATE movies SET category_ids = np_arr_swap(category_ids, f, t) WHERE f = ANY(category_ids);
+  UPDATE series SET category_ids = np_arr_swap(category_ids, f, t) WHERE f = ANY(category_ids);
+  UPDATE watch_folders SET category_id = t WHERE category_id = f;
+  UPDATE watch_folders SET fb_category_id = t WHERE fb_category_id = f;
+  UPDATE genre_map SET category_id = t WHERE category_id = f;
+  UPDATE bouquets SET movie_cats = np_arr_swap(movie_cats, f, t), series_cats = np_arr_swap(series_cats, f, t) WHERE f = ANY(movie_cats || series_cats);
+  DELETE FROM categories WHERE id = f;
+END $$;
+CREATE OR REPLACE FUNCTION np_audio_import(items jsonb, rules jsonb) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  hb text := coalesce(rules->>'base', '');
+  g record; i record; h record; t bigint; n int; titles int := 0; linked int := 0; merged int := 0; groups int := 0;
+BEGIN
+  CREATE TEMP TABLE IF NOT EXISTS np_ai(id bigint PRIMARY KEY, kind text, base text, nb text, lang text, tag text, ord int, sort int) ON COMMIT DROP;
+  CREATE TEMP TABLE IF NOT EXISTS np_ax(id bigint PRIMARY KEY, own boolean) ON COMMIT DROP;
+  TRUNCATE np_ai, np_ax;
+  -- a linked category given another language or name: unlinked, then linked like the others (the titles of one the
+  -- rules made stay the rules')
+  INSERT INTO np_ax SELECT DISTINCT ON (c.id) c.id, c.audio_own FROM jsonb_array_elements(items) x JOIN categories c ON c.id = (x->>'id')::bigint
+    WHERE c.audio_lang <> '' AND coalesce(x->>'lang', '') ~ '^[a-z]{2}$' AND (c.audio_lang <> x->>'lang'
+      OR np_norm(np_audio_bname(c.name, c.audio_lang)) <> np_norm(coalesce(nullif(btrim(x->>'base'), ''), np_audio_bname(c.name, c.audio_lang))));
+  UPDATE categories c SET name = np_audio_bname(c.name, c.audio_lang), audio_lang = '', audio_of = NULL FROM np_ax x WHERE c.id = x.id;
+  INSERT INTO np_ai SELECT DISTINCT ON (c.id) c.id, c.kind, b.base, np_norm(b.base), x->>'lang',
+      coalesce((SELECT coalesce(nullif(r->>'tag', ''), upper(r->>'code')) FROM jsonb_array_elements(coalesce(rules->'langs', '[]')) r WHERE r->>'code' = x->>'lang' LIMIT 1), upper(x->>'lang')),
+      coalesce((SELECT k::int FROM jsonb_array_elements(coalesce(rules->'langs', '[]')) WITH ORDINALITY r(v, k) WHERE v->>'code' = x->>'lang' LIMIT 1), 50), c.sort
+    FROM jsonb_array_elements(items) x JOIN categories c ON c.id = (x->>'id')::bigint,
+      LATERAL (SELECT coalesce(nullif(btrim(x->>'base'), ''), c.name) AS base) b
+    WHERE c.kind IN ('movie', 'series') AND c.audio_lang = '' AND coalesce(x->>'lang', '') ~ '^[a-z]{2}$' AND np_norm(b.base) <> '';
+  -- the titles first (a merge moves them): in their category's language, kept as they are
+  UPDATE movies m SET audio_own = true, audio_lang = a.lang FROM np_ai a WHERE m.category_id = a.id AND m.audio_of IS NULL
+    AND NOT EXISTS (SELECT 1 FROM np_ax x WHERE x.id = a.id AND NOT x.own);
+  GET DIAGNOSTICS n = ROW_COUNT; titles := n;
+  UPDATE series s SET audio_own = true, audio_lang = a.lang FROM np_ai a WHERE s.category_id = a.id AND s.audio_of IS NULL
+    AND NOT EXISTS (SELECT 1 FROM np_ax x WHERE x.id = a.id AND NOT x.own);
+  GET DIAGNOSTICS n = ROW_COUNT; titles := titles + n;
+  FOR g IN SELECT kind, nb FROM np_ai GROUP BY 1, 2 LOOP
+    groups := groups + 1;
+    SELECT c.id, c.sort, np_audio_bname(c.name, c.audio_lang) AS bn INTO h FROM categories c
+    WHERE c.kind = g.kind AND c.audio_of IS NULL AND c.audio_lang <> '' AND np_norm(np_audio_bname(c.name, c.audio_lang)) = g.nb ORDER BY c.sort, c.id LIMIT 1;
+    IF h.id IS NULL THEN
+      SELECT * INTO i FROM np_ai a WHERE a.kind = g.kind AND a.nb = g.nb ORDER BY (a.lang = hb) DESC, a.ord, a.sort, a.id LIMIT 1;
+      UPDATE categories SET name = i.base || ' [' || i.tag || ']', audio_lang = i.lang, audio_of = NULL, audio_own = true WHERE id = i.id;
+      linked := linked + 1;
+      SELECT c.id, c.sort, i.base AS bn INTO h FROM categories c WHERE c.id = i.id;
+    END IF;
+    FOR i IN SELECT * FROM np_ai a WHERE a.kind = g.kind AND a.nb = g.nb AND a.id <> h.id ORDER BY a.ord, a.sort, a.id LOOP
+      SELECT c.id INTO t FROM categories c WHERE c.id <> i.id AND c.audio_lang = i.lang AND (c.id = h.id OR c.audio_of = h.id) ORDER BY c.audio_of NULLS FIRST, c.id LIMIT 1;
+      IF t IS NOT NULL THEN
+        PERFORM np_cat_merge(i.id, t);
+        UPDATE categories SET audio_own = true WHERE id = t;
+        merged := merged + 1;
+      ELSE
+        UPDATE categories SET name = h.bn || ' [' || i.tag || ']', audio_lang = i.lang, audio_of = h.id, audio_own = true, sort = i.ord * 100000 + h.sort WHERE id = i.id;
+        linked := linked + 1;
+      END IF;
+    END LOOP;
+  END LOOP;
+  RETURN jsonb_build_object('groups', groups, 'categories', linked, 'merged', merged, 'titles', titles);
+END $f$;
+-- a title added to a category given another language than the rules' "current categories" one (a watch folder of
+-- "Action [EN]"): in that language, kept as it is
+CREATE OR REPLACE FUNCTION np_audio_own_new() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE l text;
+BEGIN
+  -- a watch folder not split by audio language
+  IF NEW.audio_of IS NULL AND NOT NEW.audio_own AND EXISTS (SELECT 1 FROM watch_folders w WHERE w.id = NEW.watch_folder_id AND NOT w.audio_split) THEN
+    NEW.audio_own := true; NEW.audio_lang := np_audio_wu(NEW.watch_folder_id, '');
+    RETURN NEW;
+  END IF;
+  IF NEW.audio_of IS NULL AND NEW.category_id IS NOT NULL AND NOT NEW.audio_own THEN
+    SELECT c.audio_lang INTO l FROM categories c WHERE c.id = NEW.category_id AND c.audio_own AND c.audio_lang <> ''
+      AND c.audio_lang <> coalesce((SELECT value->>'base' FROM settings WHERE key = 'vod_audio'), '');
+    IF l IS NOT NULL THEN NEW.audio_own := true; NEW.audio_lang := l; END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS movies_audio_own ON movies;
+CREATE TRIGGER movies_audio_own BEFORE INSERT ON movies FOR EACH ROW EXECUTE FUNCTION np_audio_own_new();
+DROP TRIGGER IF EXISTS series_audio_own ON series;
+CREATE TRIGGER series_audio_own BEFORE INSERT ON series FOR EACH ROW EXECUTE FUNCTION np_audio_own_new();

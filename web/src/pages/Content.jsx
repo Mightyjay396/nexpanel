@@ -17,6 +17,7 @@ import { CategoryChannels } from "./CategoryChannels";
 import { RestartCount, RestartDetails, RestartWindow, StreamStatus } from "./StreamRestarts";
 import { AutoRestartField, restartOn, restartText } from "./AutoRestart";
 import { BouquetsPick, ContainerPick, M3uImport, SeasonAdd, saveBouquets } from "./VodAdd";
+import { VodAudioButton, audioCol, useVodViewers, viewersCol } from "./VodAudio";
 import { CategoriesPick, EpisodeTmdb, FolderImport, ProviderPick, SeriesFolder, SourceField, SubBrowse, VodServers } from "./VodPickers";
 
 // registered provider of the source playing now (source 1 when the channel is off)
@@ -575,10 +576,12 @@ const vodSource = [
 
 // menu "Import a folder" / "Import an M3U list" (?import=folder|m3u)
 const importHeader = (kind, lk, imp) => (ctx) => <><M3uImport lookups={lk} onDone={ctx.reload} trigger={imp?.v === "m3u" ? imp : null} />
-  <FolderImport kind={kind} lookups={lk} onDone={ctx.reload} trigger={imp?.v === "folder" ? imp : null} /></>;
+  <FolderImport kind={kind} lookups={lk} onDone={ctx.reload} trigger={imp?.v === "folder" ? imp : null} />
+  <VodAudioButton onDone={ctx.reload} /></>;
 
 export function Movies() {
   const [lk, reloadLk] = useLookups();
+  const vv = useVodViewers();
   const [rk, setRk] = useState(0);
   const imp = useUrlAction("import");
   return (
@@ -619,6 +622,8 @@ export function Movies() {
         { key: "year", label: "Year", sort: true },
         { key: "origin", label: "Source", render: (r) => r.recording_id ? <Go to="/recordings" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-rose-300">recording{r.server_name ? ` · ${r.server_name}` : ""}</Go> : /^(\/|file:\/\/)/.test(r.source || "") && !r.watch_folder_id ? <span data-testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-emerald-300">file{r.server_name ? ` · ${r.server_name}` : ""}</span> : r.server_name ? <Go to="/watch-folders" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-emerald-300">file · {r.server_name}</Go> : r.provider_name ? <Go to="/providers" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-purple-300">{r.provider_name}</Go> : <span className="text-[11px] text-slate-500">URL</span> },
         { key: "container", label: "Type", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400">{r.container}</span> },
+        audioCol("movie"),
+        viewersCol(vv, "movies", "movie"),
         { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
       ]}
     />
@@ -740,6 +745,7 @@ function SeriesTools({ lookups, reload }) {
 
 export function EpisodesAll() {
   const [lk] = useLookups();
+  const vv = useVodViewers();
   const [sp] = useSearchParams();
   return (
     <ResourcePage testid="episodes-page" title="Episodes" sub="Every episode of every series. Add episode: choose the series, then its source, information and servers, like XC VM."
@@ -755,6 +761,7 @@ export function EpisodesAll() {
         { key: "series_name", label: "Series", render: (r) => <span className="font-medium" data-testid={`episode-series-${r.id}`}>{r.series_name}</span> },
         epCol, epTitleCol,
         { key: "server_names", label: "Servers", render: (r) => <span className="text-[11px] font-mono text-slate-400" data-testid={`episode-servers-${r.id}`}>{(r.server_names || []).join(", ") || "—"}</span> },
+        viewersCol(vv, "episodes", "episode"),
         ...epTail,
       ]}
     />
@@ -763,6 +770,7 @@ export function EpisodesAll() {
 
 export function Series() {
   const [lk, reloadLk] = useLookups();
+  const vv = useVodViewers();
   const [ep, setEp] = useState(null);
   const [rk, setRk] = useState(0);
   const imp = useUrlAction("import");
@@ -802,6 +810,8 @@ export function Series() {
           { key: "category_name", label: "Category", render: catLink },
           { key: "episode_count", label: "Episodes", render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setEp(r); }} data-testid={`series-episode-count-${r.id}`} className="font-mono text-blue-300 hover:underline">{r.episode_count}</button> },
           { key: "year", label: "Year", sort: true },
+          audioCol("series"),
+          viewersCol(vv, "series", "series"),
           { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
         ]}
         rowActions={(r) => <IconBtn icon={ListVideo} title="Episodes" data-testid={`series-episodes-${r.id}`} onClick={() => setEp(r)} />}

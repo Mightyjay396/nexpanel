@@ -116,6 +116,7 @@ func main() {
 	ctrl.HandleFunc("/renewal_render", localOnly(handleRenewalRender))
 	ctrl.HandleFunc("/scan", localOnly(handleScan))
 	ctrl.HandleFunc("/sniff", localOnly(handleSniff))
+	ctrl.HandleFunc("/audio_tracks", localOnly(handleAudioTracks))
 	ctrl.HandleFunc("/titles", localOnly(handleTitles))
 	ctrl.HandleFunc("/ls", localOnly(handleLs))
 	ctrl.HandleFunc("/folder_items", localOnly(handleFolderItems))

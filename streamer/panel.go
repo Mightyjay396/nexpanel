@@ -45,6 +45,7 @@ type Content struct {
 	DRMKeys       string   `json:"drm_keys"`
 	Type          string   `json:"type"` // live | radio | created
 	Subtitles     []string `json:"subtitles"`
+	Audio         string   `json:"audio"` // movie / episode language version: this language first (vodaudio.go)
 	Tracks        trackSel `json:"tracks"`
 	// module://ID/path channel: the module's program on this server, one stream per viewer (viewer.go)
 	Viewer    string     `json:"viewer"`

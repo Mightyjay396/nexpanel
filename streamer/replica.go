@@ -63,6 +63,7 @@ type rVod struct {
 	UA  string   `json:"ua"`
 	Hd  string   `json:"hd"`
 	Px  string   `json:"px"`
+	Au  string   `json:"au"`
 }
 
 type replica struct {
@@ -429,7 +430,7 @@ func localContent(r *replica, l *rLine, typ string, id int64) (*Content, *httpEr
 		if v == nil || !inBouquets(r, l.Bq, kind, bid) || !v.En || (v.Sv != 0 && v.Sv != nodeID) {
 			return nil, deny(404, "content not available")
 		}
-		return &Content{ID: v.ID, Name: v.N, Sources: []string{v.Src}, UserAgent: v.UA, Headers: v.Hd, Proxy: v.Px, Container: v.Ct, Enabled: true, Subtitles: v.Sub}, nil
+		return &Content{ID: v.ID, Name: v.N, Sources: []string{v.Src}, UserAgent: v.UA, Headers: v.Hd, Proxy: v.Px, Container: v.Ct, Enabled: true, Subtitles: v.Sub, Audio: v.Au}, nil
 	}
 	return nil, deny(404, "content not available")
 }

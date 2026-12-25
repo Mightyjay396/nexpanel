@@ -55,7 +55,14 @@ func serveVOD(w http.ResponseWriter, r *http.Request, kind, user, pass, idext st
 		defer f.Close()
 		st, _ := f.Stat()
 		w.Header().Set("Content-Type", ctype)
-		http.ServeContent(kw, r, filepath.Base(path), st.ModTime(), f)
+		var rs io.ReadSeeker = f
+		// a language version: its language is the first audio track (vodaudio.go)
+		if res.Content.Audio != "" {
+			if p := audioPatchFor(f, path, st, res.Content.Audio); p != nil {
+				rs = &patchedFile{f: f, p: p}
+			}
+		}
+		http.ServeContent(kw, r, filepath.Base(path), st.ModTime(), rs)
 		return
 	}
 	method := "GET"

@@ -260,13 +260,13 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
                   "FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
                   "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.live_ids)))";
               <<"movie">> ->
-                  "SELECT s.id, s.name, ARRAY[s.source] AS sources, s.user_agent, s.headers, s.enabled, s.container, s.server_id, s.server_ids, s.direct_source, "
+                  "SELECT s.id, s.name, ARRAY[s.source] AS sources, s.user_agent, s.headers, s.enabled, s.container, s.server_id, s.server_ids, s.direct_source, s.audio_lang AS audio, "
                   "ARRAY(SELECT x->>'path' FROM jsonb_array_elements(s.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM movies s "
                   "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
                   "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.movie_ids)))";
               _ ->
                   "SELECT e.id, se.name || ' S' || lpad(e.season::text, greatest(2, length(e.season::text)), '0') || 'E' || lpad(e.episode::text, greatest(2, length(e.episode::text)), '0') AS name, ARRAY[e.source] AS sources, "
-                  "'' AS user_agent, '' AS headers, e.enabled AND se.enabled AS enabled, e.container, e.server_id, e.server_ids, e.direct_source, ARRAY(SELECT x->>'path' FROM jsonb_array_elements(e.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM episodes e JOIN series se ON se.id = e.series_id "
+                  "'' AS user_agent, '' AS headers, e.audio_lang AS audio, e.enabled AND se.enabled AS enabled, e.container, e.server_id, e.server_ids, e.direct_source, ARRAY(SELECT x->>'path' FROM jsonb_array_elements(e.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM episodes e JOIN series se ON se.id = e.series_id "
                   "LEFT JOIN source_proxies p ON p.id = e.proxy_id AND p.enabled WHERE e.id = $1 "
                   "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND e.series_id = ANY(b.series_ids)))"
           end,
@@ -780,7 +780,7 @@ connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
 conn_content(C) ->
     maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"proxy_alts">>, <<"source_paths">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
                <<"always_on">>, <<"stopped">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>,
-               <<"viewer">>, <<"viewer_key">>, <<"titles">>, <<"durations">>, <<"overlay">>], C).
+               <<"viewer">>, <<"viewer_key">>, <<"titles">>, <<"durations">>, <<"overlay">>, <<"audio">>], C).
 
 %% quick preview in the panel (like XUI): a signed link valid 2 hours for one channel / movie / episode
 preview_url(Kind, Id, Admin, Base) ->
