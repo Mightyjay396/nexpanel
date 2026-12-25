@@ -2,6 +2,7 @@
 
 [![Telegram](https://img.shields.io/badge/Telegram-Join%20the%20NexPanel%20group-26A5E4?logo=telegram&logoColor=white)](https://t.me/+Ir1CPMzRmSkwNTVh)
 [![Donate](https://img.shields.io/badge/Donate-Support%20NexPanel-F7931A?logo=bitcoin&logoColor=white)](https://nowpayments.io/donation/Nexpanel)
+[![Latest release](https://img.shields.io/github/v/release/Mightyjay396/nexpanel?label=latest%20release)](https://github.com/Mightyjay396/nexpanel/releases/latest)
 
 > **NexPanel is free.** If it saves you time or money, please **[support its development with a donation](https://nowpayments.io/donation/Nexpanel)**
 > (Bitcoin, USDT and 300+ cryptocurrencies, via NOWPayments). Every donation helps ship new versions faster.
@@ -21,7 +22,8 @@ It is written from scratch as a native alternative to XC_VM / XUI:
 | `db/` | PostgreSQL 17 | Single schema file, applied on every install / update (idempotent) |
 | | Valkey | Sessions, live connections, caches |
 
-No FFmpeg: the engine parses and remuxes MPEG-TS, HLS, fMP4 and DASH (including ClearKey CENC/CBCS) natively in Go.
+No FFmpeg: the engine reads, checks and remuxes MPEG-TS, HLS, fMP4 and DASH (including ClearKey CENC/CBCS) natively in
+Go, and the optional transcode (beta) re-encodes H.264 inside the engine too.
 
 ## Built-in ClearKey engine
 
@@ -41,9 +43,13 @@ app gets a normal channel in **MPEG-TS** or **HLS**.
 - **HLS output**: a master playlist with the chosen quality, every audio track with its language and role
   (commentary, audio description) and **subtitles** (WebVTT / TTML in fMP4 converted to WebVTT).
 - **Adaptive quality (beta)**: per channel, for a server with a slow connection to the source: steps down to a
-  lower quality of the source (DASH or HLS) without cutting, and back up when stable. **Every quality for
-  restreamers (beta)**: on the channels the admin opens, a restreamer's NexPanel gets every quality (never above the
-  channel's own) and adapts to its own connection.
+  lower quality of the source (DASH or HLS) without cutting, and back up when stable, measuring like hls.js, dash.js
+  and ExoPlayer.
+- **Every quality for apps and restreamers (beta)**: on the channels you choose (per channel or for many at once), the
+  apps you list in Settings > Streaming (by a part of their user agent) and restreamers' NexPanel servers get every
+  quality of the source in the HLS link (`.m3u8`), never above the channel's own, and each player picks the one its
+  connection needs. Still one connection at the source; each segment is downloaded once for all the viewers of that
+  quality. Live Streams shows which of these modes each channel has.
 - **Efficient**: one hub per channel shared by all viewers; each segment is downloaded and decrypted once even
   when the TS hub and many HLS viewers ask for it together. On the author's server, 67 ClearKey channels online
   use about 75 % of one CPU core in total.
@@ -62,9 +68,9 @@ app gets a normal channel in **MPEG-TS** or **HLS**.
 ClearKey only: you need the keys; Widevine / PlayReady / FairPlay licences are not supported. Full details:
 [docs/clearkey.md](docs/clearkey.md).
 
-> Status: actively developed, used in production by its author. The one-click updater is used on the author's
-> servers (main server, then load balancer). The one-line installer **has not yet been tested on a brand-new
-> server**. Please report problems in GitHub issues.
+> Status: actively developed, used in production by its author on a main server with several load balancers, updated
+> with the one-click updater. The one-line installer is tested on fresh Ubuntu 22.04 and 24.04 machines by the
+> `install-test` workflow (GitHub Actions). Please report problems in GitHub issues or in the Telegram group.
 
 ## Screenshots
 
@@ -126,43 +132,74 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 ## Features
 
 **Content**
-- Live channels: multiple sources with fallback, on-demand or always-on, per-channel user agent / headers / source proxy,
-  ClearKey keys, quality / audio / subtitle mapping, source tester, technical info (codecs, resolution, tracks).
-- Inputs: MPEG-TS, HLS (TS and fMP4, AES-128, ClearKey), DASH (SegmentTemplate / Timeline / SegmentBase, ClearKey CENC & CBCS, see [ClearKey engine](docs/clearkey.md)),
-  Icecast / Shoutcast radios, created channels (movies or series played in a loop).
+- Live channels: several sources with backups switched in seconds and only when sure (like XC VM), on-demand or
+  always-on, per-channel user agent / headers / source proxy (or one proxy per source), ClearKey keys, quality / audio /
+  subtitle mapping, a test of every source (codecs, resolution, fps, tracks, bitrate), RAM and CPU of each channel.
+- Live Streams shows the address (DNS) of the source each channel plays, and searching an address lists the channels
+  playing it now, then the ones that have it as a backup.
+- Inputs: MPEG-TS (188, 192 and 204-byte packets), HLS (TS and fMP4, AES-128, ClearKey, read at the pace it plays like
+  XC VM's "read native"), DASH (SegmentTemplate / Timeline / SegmentBase, ClearKey CENC & CBCS, see
+  [ClearKey engine](docs/clearkey.md)), Icecast / Shoutcast radios, created channels (movies or series in a loop).
+- MPEG-TS sources are checked packet by packet (like ffmpeg): a damaged or torn packet is dropped without moving the
+  next ones, and each channel counts what its source gets wrong (lost packets, damaged packets, realignments): a badge
+  in Live Streams, and a warning in the channel's log when a source sends many.
+- Transcode in Go (beta), per channel: H.264 decoded and encoded again inside the engine (resolution, bitrate, at most
+  30 or 25 fps), with an optional logo on the picture from a logo library, and CPU limits so a busy server plays the
+  channel as it comes instead of falling behind.
 - Movies and series with full TMDb metadata (seasons, episodes, cast, trailer...), subtitles (SRT / VTT to WebVTT), container
-  detected from the file or the link, M3U import, a whole season at once, watch folders (scan a folder, TMDb genre to
-  category mapping, Radarr / Sonarr `[tmdbid-N]` / `[tvdbid-N]` names, TVDB for series TMDb does not have, import once).
-- Categories (Live TV / Movies / Series tabs), bouquets with a fast editor (follow a whole category, bulk add, reorder, duplicate).
-- TV guide: XMLTV sources with queueing, days to keep, time offset, automatic channel matching with review, per-channel guide and language.
+  detected from the file or the link, a whole season at once, watch folders (scan a folder, TMDb genre to category mapping,
+  Radarr / Sonarr `[tmdbid-N]` / `[tvdbid-N]` names, TVDB for series TMDb does not have, import once).
+- Import list: an M3U / M3U8 list (URL, pasted or a file) adds live channels, movies and series, with categories made
+  from its groups.
+- Logos and posters can be files saved on the server (logo folders), like XC VM and XUI.one.
+- Categories (Live TV / Movies / Series tabs), items in several categories, bouquets with a fast editor (follow a whole
+  category, bulk add, reorder, move several items, duplicate).
+- TV guide: XMLTV sources with queueing, days to keep, time offset, automatic channel matching (call signs of US /
+  Canadian stations, East / West feeds, names written differently) with review, per-channel guide and language.
 - Timeshift / catch-up and scheduled recordings.
 
 **Business**
-- Lines (connections, formats, IP / user-agent lock, expiry), packages, resellers and unlimited sub-resellers with credits,
-  member groups with page-by-page admin permissions and reseller rights, access codes (secret panel URL).
-- MAG / Ministra portal (the box pages at /c/ or at a MAG access code, 5 themes) and Enigma2, tickets with top-bar notifications, resale alerts, refunds.
+- Lines (connections, formats, IP / user-agent lock, forced country, expiry), packages, trials, resellers and unlimited
+  sub-resellers with credits and a credit ledger (like XC VM's Credit Logs), member groups with page-by-page admin
+  permissions and reseller rights, access codes (secret panel URL).
+- Resellers: their own domain in their lines' links (like XC VM's Reseller DNS), bouquets chosen per line, reseller API
+  keys with allowed IPs.
+- MAG / Ministra portal (the XC VM box pages at /c/ and /stalker_portal/c/, or at a MAG access code, 5 themes) and
+  Enigma2; Xtream API, M3U and XMLTV also readable by TV apps running in a WebView (SmartOne IPTV and other HTML5 players).
+- Status cards (or videos) for a channel offline, a line disabled, banned, expired or expiring soon, and too many
+  connections.
 - Announcement Cards (beta): a message turned into a picture, shown a few seconds over the live channel to the viewers
   you choose (lines, resellers' clients, everyone, by channel or category), MPEG-TS and HLS, no transcoding.
 - Renewal Cards (beta): each reseller's own card (logo, contacts, QR code, days left in 5 languages) over the channel
   for his clients whose subscription ends soon, with the admin's approval; optional, off by default. See [Cards](docs/cards.md).
-- Live connections, connection history, activity logs, client logs (each refused connection attempt, like XC VM), blocks (IP / CIDR, country, ASN, user agent), flood protection.
+- Tickets with top-bar notifications, resale alerts, refunds.
+- Live connections, connection history, activity logs, client logs (each refused connection attempt, like XC VM),
+  panel errors (passwords and keys masked), blocks (IP / CIDR, country, ASN, user agent), flood protection.
 
 **Infrastructure**
-- Load balancers installed from the panel over SSH, each with a local copy of the lines and catalogue
-  (keeps authorizing viewers if the main server is unreachable), per-server SSL (Let's Encrypt, sslip.io or your domain).
+- Load balancers installed from the panel over SSH or with a one-line command (cloud images without root password
+  login), each with a local copy of the lines and catalogue (keeps authorizing viewers if the main server is
+  unreachable), several domains, per-server SSL (Let's Encrypt, sslip.io or your domain) renewed automatically.
 - Proxy servers (XUI style): a VPS in front of the main server or a load balancer, so viewers never see the real server address.
-- Source proxies: SOCKS5 / HTTP proxies used only to fetch channel sources.
-- Ports changeable from the panel without cutting viewers, PostgreSQL backups 1 to 24 times a day (optionally a copy kept on every other server), one-click updates from GitHub.
+- Source proxies: SOCKS5 / HTTP proxies used only to fetch channel sources, in groups that take over from a failing proxy.
+- Ports changeable from the panel without cutting viewers, extra HTTP / HTTPS ports per server.
+- PostgreSQL backups 1 to 24 times a day, optionally a copy kept on every other server (same retention, checked by
+  checksum), downloaded or uploaded (from this panel before a reinstall, or another NexPanel) and restored from the
+  Backups page; one-click updates from GitHub.
+- Security Center: attacks blocked on every server (two-stage bans), brute-force limits per type tolerant of real
+  customers, SSH brute-force guard on every server, security log and checkup. See [Security Center](docs/security-center.md).
 - Server tools (restart services, reboot, update binaries, reinstall), Quick Tools in the top bar (start / restart
   down channels, close connections, clean-ups... on every server) and Mass Edit for channels, movies, series, episodes and lines.
 - Reconnection tuning: attempts, delay, retry interval once every source failed, stall timeout, source 1 check interval.
 - XC VM compatible APIs: trial API, line API and XAccel-compatible stream API, same addresses and answers.
-- Modules like XC VM: install from a `.zip` or a GitHub repository (updates offered), own tables, pages in the menu,
-  settings, own program, scheduled tasks, panel events. Each install and update is checked first (report, serious risks
-  need a typed confirmation) and the database is copied before its migrations (Go back). See [examples/modules](examples/modules/README.md).
+- Modules like XC VM: install from a `.zip`, a GitHub repository or the module market (updates offered), own tables,
+  pages in the menu, settings, own program, scheduled tasks, panel events, safe mode. Each install and update is
+  checked first (report, serious risks need a typed confirmation) and the database is copied before its migrations
+  (Go back). See [examples/modules](examples/modules/README.md).
 - Import from XC_VM / XUI.one over SSH or from a backup `.sql` file (categories, streams, movies, series, bouquets,
-  packages, resellers, lines, EPG sources, proxies, watch folders, TMDB key...). Nothing is started by an import. On a panel that already has data:
-  import only the differences, or replace the current content and customers (automatic backup first, typed confirmation).
+  packages, resellers, lines, MAG / Enigma2 devices, EPG sources, proxies, watch folders, TMDB key...). Nothing is started
+  by an import. On a panel that already has data: import only the differences, or replace the current content and
+  customers (automatic backup first, typed confirmation).
 
 ## Documentation
 
