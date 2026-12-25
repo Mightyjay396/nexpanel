@@ -1698,9 +1698,10 @@ BEGIN
   WHERE c.audio_lang IS DISTINCT FROM r.code AND NOT EXISTS (SELECT 1 FROM categories z WHERE z.audio_of = c.id AND z.audio_lang = r.code);
   -- "Action [FR]": the original's name and the language's tag (both may change); the categories of the first language
   -- of the rules first, each language in the order of the original categories
-  UPDATE categories z SET name = np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']', sort = r.ord * 100000 + c.sort FROM categories c, np_ar r
+  -- the name follows the language's tag; the order stays the admin's (Category order), set only when it is made
+  UPDATE categories z SET name = np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']' FROM categories c, np_ar r
   WHERE z.audio_of = c.id AND z.audio_lang = r.code AND z.kind = c.kind
-    AND (z.name, z.sort) IS DISTINCT FROM (np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']', r.ord * 100000 + c.sort);
+    AND z.name IS DISTINCT FROM np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']';
   EXECUTE format('UPDATE bouquets b SET %1$I = b.%1$I || x.ids FROM (SELECT b2.id, array_agg(z.id ORDER BY z.id) AS ids FROM bouquets b2 '
                  'JOIN categories z ON z.audio_of = ANY(b2.%1$I) AND z.kind = %2$L AND z.audio_lang <> '''' AND NOT z.id = ANY(b2.%1$I) GROUP BY b2.id) x WHERE b.id = x.id',
                  bq || '_cats', k);

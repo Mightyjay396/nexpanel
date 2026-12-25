@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.31
+
+### Changed
+- **Categories > Category order** (movies and series): the order stays exactly as you set it (the audio language rules
+  no longer move the language categories, e.g. "Action [EN]", back on each run; a new one is added at the end). Quick
+  orders: A → Z, by language (in the order of Audio languages), languages side by side ("Action [FR]" then
+  "Action [EN]"), and a position can be typed (1 puts a category first), easier on a phone.
+
 ## 1.6.30
 
 ### Added
