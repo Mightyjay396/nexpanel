@@ -270,7 +270,11 @@ dump(Tag) ->
     {{Y, M, D}, {H, Mi, Se}} = calendar:local_time(),
     Name = lists:flatten(io_lib:format("nexpanel-~4..0B~2..0B~2..0B-~2..0B~2..0B~2..0B~s.dump", [Y, M, D, H, Mi, Se, Tag])),
     Tmp = filename:join(?DIR, Name ++ ".part"),
-    case pg("/usr/bin/pg_dump", ["-Fc", "--exclude-table-data=sync_log", "-f", Tmp]) of
+    %% a table the panel cannot read (made by hand as postgres, e.g. a "bk_..." copy) would fail the whole dump: left out
+    Skip = ["--exclude-table=" ++ binary_to_list(T) || #{<<"t">> := T} <- np_db:rows(
+        "SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) AS t FROM pg_tables "
+        "WHERE schemaname = 'public' AND NOT has_table_privilege(quote_ident(schemaname) || '.' || quote_ident(tablename), 'SELECT')", [])],
+    case pg("/usr/bin/pg_dump", ["-Fc", "--exclude-table-data=sync_log"] ++ Skip ++ ["-f", Tmp]) of
         {0, _} -> ok = file:change_mode(Tmp, 8#600), ok = file:rename(Tmp, filename:join(?DIR, Name)), {ok, list_to_binary(Name)};
         {_, Out} -> file:delete(Tmp), {error, iolist_to_binary(["Backup failed: ", binary:part(Out, 0, min(400, byte_size(Out)))])}
     end.

@@ -300,6 +300,25 @@ psql_admin() { sudo -u postgres psql -qtAX "$@"; }
 psql_admin -c "SELECT 1 FROM pg_roles WHERE rolname='nexpanel'" | grep -q 1 || psql_admin -c "CREATE ROLE nexpanel LOGIN PASSWORD '$NP_DB_PASS'"
 psql_admin -c "SELECT 1 FROM pg_database WHERE datname='nexpanel'" | grep -q 1 || psql_admin -c "CREATE DATABASE nexpanel OWNER nexpanel"
 psql_admin -d nexpanel -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
+# tables, views, sequences and functions created by hand as another role go back to the panel, so it reads and backs up all of the base
+psql_admin -d nexpanel <<'SQL' >/dev/null
+DO $$ DECLARE r record; BEGIN
+  FOR r IN SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','S','f')
+             AND pg_get_userbyid(c.relowner) <> 'nexpanel'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a','e','i'))
+  LOOP
+    EXECUTE format('ALTER %s public.%I OWNER TO nexpanel',
+      CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.relname);
+  END LOOP;
+  FOR r IN SELECT p.oid::regprocedure AS f FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = 'public' AND pg_get_userbyid(p.proowner) <> 'nexpanel'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+  LOOP
+    EXECUTE format('ALTER ROUTINE %s OWNER TO nexpanel', r.f);
+  END LOOP;
+END $$;
+SQL
 FRESH_DB=0
 [ "$(PGPASSWORD=$NP_DB_PASS psql -qtAX -h 127.0.0.1 -U nexpanel -d nexpanel -c "SELECT to_regclass('public.servers') IS NULL")" = t ] && FRESH_DB=1
 if ! OUT=$(PGPASSWORD=$NP_DB_PASS psql -q -h 127.0.0.1 -U nexpanel -d nexpanel -v ON_ERROR_STOP=1 -f "$R/db/schema.sql" 2>&1); then

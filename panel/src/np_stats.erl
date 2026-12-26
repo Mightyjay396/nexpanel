@@ -146,6 +146,7 @@ dashboard() ->
     Known = sets:from_list([I || {I} <- Ids], [{version, 2}]),
     St = [maps:get(<<"status">>, V, <<>>) || {K, V} <- maps:to_list(Go), sets:is_element(K, Known)],
     Viewers = lists:foldl(fun(V, A) -> A + np_util:int(maps:get(<<"viewers">>, V, 0)) end, 0, maps:values(Go)),
+    Online = online(),
     Lb = [S || S = #{<<"role">> := <<"lb">>} <- np_cluster:servers()],
     LbUp = length([x || #{<<"id">> := I} <- Lb, np_cluster:node_stats(I) =/= undefined]),
     {ok, Extra} = np_db:json(
@@ -166,5 +167,18 @@ dashboard() ->
       <<"servers">> => #{<<"lb_total">> => length(Lb), <<"lb_online">> => LbUp},
       <<"server_list">> => Detail, <<"providers">> => maps:get(<<"providers">>, Ex), <<"epg">> => maps:get(<<"epg">>, Ex),
       <<"streams_online">> => length([x || <<"online">> <- St]), <<"streams_down">> => length([x || <<"down">> <- St]),
-      <<"streams_connecting">> => length([x || <<"connecting">> <- St]), <<"live_viewers">> => Viewers,
+      <<"streams_connecting">> => length([x || <<"connecting">> <- St]), <<"live_viewers">> => maps:get(<<"live">>, Online), <<"engine_viewers">> => Viewers,
+      <<"online">> => Online,
       <<"history">> => case np_cache:lget(np_hist) of undefined -> []; H -> H end}.
+
+%% Dashboard > Active connections, like XUI: the lines online now (clients / restreamers) and their live / VOD
+%% connections. The viewers the engines count also hold the pulls of child servers (Server Tree), not clients.
+online() ->
+    All = np_live:all(),
+    Ids = lists:usort([np_util:int(maps:get(<<"line_id">>, M, 0), 0) || M <- All]),
+    Rs = case Ids of
+             [] -> 0;
+             _ -> np_util:int(np_db:val("SELECT count(*) FROM lines WHERE id = ANY($1::bigint[]) AND is_restreamer", [Ids]), 0)
+         end,
+    Live = length([x || #{<<"type">> := <<"live">>} <- All]),
+    #{<<"lines">> => length(Ids), <<"restreamers">> => Rs, <<"clients">> => length(Ids) - Rs, <<"live">> => Live, <<"vod">> => length(All) - Live}.

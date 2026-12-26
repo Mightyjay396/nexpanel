@@ -177,7 +177,7 @@ export default function Dashboard() {
       <Slot name="dashboard.top" ctx={{ data: d, streams: st }} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Kpi testid="kpi-connections" to={go("connections", "/connections")} label="Active connections" value={s.connections ?? 0} sub={`${d.live_viewers} live viewers`} icon={Activity} tone="blue" />
+        <Kpi testid="kpi-connections" to={go("connections", "/connections")} label="Active connections" value={s.connections ?? 0} sub={d.online ? `${d.online.lines} online lines (${d.online.clients} clients · ${d.online.restreamers} restreamers) · ${d.online.live} live · ${d.online.vod} VOD` : `${d.live_viewers} live viewers`} icon={Activity} tone="blue" />
         <Kpi testid="kpi-bandwidth" to={go("servers", "/servers")} label="Bandwidth · all servers" value={<span>{fmt.mbps(s.all_out_mbps ?? s.net_out_mbps)} <span className="text-xs text-slate-500">out</span></span>}
           sub={<span data-testid="kpi-bandwidth-in">in {fmt.mbps(s.all_in_mbps ?? s.net_in_mbps)} · {(d.server_list || []).filter((x) => x.live).length} server(s) reporting</span>} icon={ArrowUpRight} tone="green" />
         <Tile to={go("servers", "/servers")} testid="kpi-cpu">

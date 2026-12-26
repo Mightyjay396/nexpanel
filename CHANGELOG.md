@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.34
+
+### Fixed
+- **Backups (#20)**: a table created by hand with another database account (for example a copy made as `postgres`)
+  could not be read by the panel and stopped every backup. Each install and update now gives the panel back ownership
+  of every table, view, sequence and function of its database, so it reads and backs up all of it. A table it still
+  cannot read is left out of the backup instead of stopping it.
+- **Dashboard (#21)**: Active connections shows the online lines (clients and restreamers), then the live and VOD
+  connections; the live count no longer adds up the viewers of the servers that relay a channel from their parent.
+
 ## 1.6.33
 
 ### Added
