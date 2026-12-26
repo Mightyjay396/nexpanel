@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.32
+
+### Changed
+- **Renaming a category**: the language categories made from it follow right away ("Action [FR]" renamed
+  "Films d'action [FR]": "Action [EN]" becomes "Films d'action [EN]"); a language category renamed by the admin
+  ("Action Movies [EN]") keeps its name, the audio language rules no longer change it. Movies, bouquets and watch
+  folders stay linked (they follow the category, not its name).
+
 ## 1.6.31
 
 ### Changed

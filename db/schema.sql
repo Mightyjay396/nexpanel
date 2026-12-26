@@ -1558,6 +1558,8 @@ ALTER TABLE categories ADD COLUMN IF NOT EXISTS audio_of bigint REFERENCES categ
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS audio_own boolean NOT NULL DEFAULT false;
 ALTER TABLE movies ADD COLUMN IF NOT EXISTS audio_own boolean NOT NULL DEFAULT false;
 ALTER TABLE series ADD COLUMN IF NOT EXISTS audio_own boolean NOT NULL DEFAULT false;
+-- a language category the admin renamed ("Action Movies [EN]"): the rules keep its name
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS audio_named boolean NOT NULL DEFAULT false;
 -- a watch folder's audio language: the tracks with no language of its files count as that language (rules: untagged)
 ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS audio_lang text NOT NULL DEFAULT '';
 -- off: this folder's titles are not split by audio language (one entry, in its category, in the folder's audio language)
@@ -1628,6 +1630,7 @@ DECLARE
   eloc text[] := ARRAY['title', 'plot', 'image'];
   cols text; vcols text; ccols text; scols text; n int; up int := 0; added int := 0; gone int := 0; tm jsonb;
 BEGIN
+  PERFORM set_config('np.audio', '1', true); -- renames below are the rules', not the admin's (np_cat_renamed)
   IF k = 'cleanup' THEN
     -- a language category nothing is in any more (a movie may be in a series category: both tables, whatever the kind)
     DELETE FROM categories z WHERE z.audio_lang <> '' AND NOT EXISTS (SELECT 1 FROM categories v WHERE v.audio_of = z.id)
@@ -1700,7 +1703,7 @@ BEGIN
   -- of the rules first, each language in the order of the original categories
   -- the name follows the language's tag; the order stays the admin's (Category order), set only when it is made
   UPDATE categories z SET name = np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']' FROM categories c, np_ar r
-  WHERE z.audio_of = c.id AND z.audio_lang = r.code AND z.kind = c.kind
+  WHERE z.audio_of = c.id AND z.audio_lang = r.code AND z.kind = c.kind AND NOT z.audio_named
     AND z.name IS DISTINCT FROM np_audio_bname(c.name, c.audio_lang) || ' [' || r.tag || ']';
   EXECUTE format('UPDATE bouquets b SET %1$I = b.%1$I || x.ids FROM (SELECT b2.id, array_agg(z.id ORDER BY z.id) AS ids FROM bouquets b2 '
                  'JOIN categories z ON z.audio_of = ANY(b2.%1$I) AND z.kind = %2$L AND z.audio_lang <> '''' AND NOT z.id = ANY(b2.%1$I) GROUP BY b2.id) x WHERE b.id = x.id',
@@ -1786,6 +1789,7 @@ DECLARE
   hb text := coalesce(rules->>'base', '');
   g record; i record; h record; t bigint; n int; titles int := 0; linked int := 0; merged int := 0; groups int := 0;
 BEGIN
+  PERFORM set_config('np.audio', '1', true);
   CREATE TEMP TABLE IF NOT EXISTS np_ai(id bigint PRIMARY KEY, kind text, base text, nb text, lang text, tag text, ord int, sort int) ON COMMIT DROP;
   CREATE TEMP TABLE IF NOT EXISTS np_ax(id bigint PRIMARY KEY, own boolean) ON COMMIT DROP;
   TRUNCATE np_ai, np_ax;
@@ -1853,3 +1857,21 @@ DROP TRIGGER IF EXISTS movies_audio_own ON movies;
 CREATE TRIGGER movies_audio_own BEFORE INSERT ON movies FOR EACH ROW EXECUTE FUNCTION np_audio_own_new();
 DROP TRIGGER IF EXISTS series_audio_own ON series;
 CREATE TRIGGER series_audio_own BEFORE INSERT ON series FOR EACH ROW EXECUTE FUNCTION np_audio_own_new();
+
+-- the admin renames a category: the language categories made from it follow ("Action [FR]" -> "Films d'action [FR]",
+-- "Action [EN]" -> "Films d'action [EN]"), right away; a language category he renames keeps its own name
+CREATE OR REPLACE FUNCTION np_cat_renamed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('np.audio', true) = '1' OR NEW.name IS NOT DISTINCT FROM OLD.name THEN RETURN NEW; END IF;
+  IF NEW.audio_of IS NOT NULL THEN
+    NEW.audio_named := true;
+  ELSIF NEW.audio_lang <> '' THEN
+    PERFORM set_config('np.audio', '1', true);
+    UPDATE categories v SET name = np_audio_bname(NEW.name, NEW.audio_lang) || ' [' || coalesce(substring(v.name from ' \[([^]]*)\]$'), upper(v.audio_lang)) || ']'
+    WHERE v.audio_of = NEW.id AND NOT v.audio_named;
+    PERFORM set_config('np.audio', '', true);
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS categories_renamed ON categories;
+CREATE TRIGGER categories_renamed BEFORE UPDATE OF name ON categories FOR EACH ROW EXECUTE FUNCTION np_cat_renamed();
