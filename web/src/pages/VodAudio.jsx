@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { AudioLines, Check, ChevronLeft, ChevronRight, Eye, RotateCw, ScanSearch } from "lucide-react";
+import { AudioLines, Check, ChevronLeft, ChevronRight, RotateCw, ScanSearch } from "lucide-react";
 import { api } from "../api";
-import { Button, Input, Modal, Toggle, cx, usePoll, useToast } from "../ui";
+import { Button, Confirm, Input, Modal, Toggle, cx, usePoll, useToast } from "../ui";
 import { LangCatsMap, useLangCats } from "../LangCatsImport";
+import { ViewersCount } from "../ViewersModal";
 
 /* Movies / Series > Audio languages, in 3 steps: the languages (found in the files), the language of the current
    categories, then the options and Apply: each title goes into the category of each of its languages ("Action [FR]",
@@ -38,7 +39,7 @@ function Progress({ job }) {
     <div className="space-y-1 rounded-md border border-white/10 px-3 py-2" data-testid="vod-audio-job">
       <p className="text-xs text-slate-300" data-testid="vod-audio-job-state">
         {job.state === "scanning" ? `Reading the files: ${n0(job.done)} / ${n0(job.total)}` : job.state === "applying" ? "Putting the movies in their language categories…" : job.state === "failed" ? `Failed: ${job.error || ""}` :
-          `Done. ${n0(r.updated)} updated, ${n0(r.added)} language entries added, ${n0(r.removed)} removed.`}
+          r.read !== undefined ? `Files read: ${n0(r.read)}. Nothing is changed until you press Apply.` : `Done. ${n0(r.updated)} updated, ${n0(r.added)} language entries added, ${n0(r.removed)} removed.`}
       </p>
       {job.state === "scanning" && <div className="h-1.5 rounded bg-white/10 overflow-hidden"><div className="h-full bg-blue-500 transition-[width] duration-500" style={{ width: `${pct}%` }} /></div>}
     </div>
@@ -207,6 +208,7 @@ export function VodAudioButton({ onDone }) {
   const [step, setStep] = useState(0);
   const [more, setMore] = useState(false);
   const m = useLangCats(open);
+  const [ask, setAsk] = useState(false);
   usePoll(async () => {
     if (!open) return;
     const r = await api("/admin/vod_audio").catch(() => null);
@@ -223,7 +225,8 @@ export function VodAudioButton({ onDone }) {
   const run = async (what, body) => {
     setBusy(true);
     try {
-      await api("/admin/vod_audio", { method: "PUT", body: rules });
+      // reading the files changes nothing: the choices are saved by Apply or Save without applying only
+      if (what !== "scan") await api("/admin/vod_audio", { method: "PUT", body: rules });
       if (what === "apply") { const r = await m.submit(); if (r) toast(`${nn(r.categories + r.merged, "category")} linked by language`); }
       if (what) await api(`/admin/vod_audio/${what}`, { method: "POST", body: body || {} });
       toast(what === "scan" ? "Reading the files…" : what === "apply" ? "Applying…" : "Saved");
@@ -242,7 +245,7 @@ export function VodAudioButton({ onDone }) {
           {step > 0 && <Button icon={ChevronLeft} onClick={() => setStep(step - 1)} data-testid="vod-audio-back">Back</Button>}
           {step === 0 && <Button icon={ScanSearch} onClick={() => run("scan")} disabled={running} data-testid="vod-audio-scan">{unread > 0 ? `Read the files (${n0(unread)} new)` : "Read new files"}</Button>}
           {step < 2 ? <Button variant="primary" icon={ChevronRight} onClick={() => setStep(step + 1)} disabled={!rules || (step === 0 && !langs.length)} data-testid="vod-audio-next">Next</Button>
-            : <Button variant="primary" onClick={() => run("apply")} loading={busy} disabled={running || !langs.length} data-testid="vod-audio-apply">Apply</Button>}
+            : <Button variant="primary" onClick={() => setAsk(true)} loading={busy} disabled={running || !langs.length} data-testid="vod-audio-apply">Apply</Button>}
         </>}>
         <div className="space-y-4">
           <Steps step={step} setStep={setStep} />
@@ -253,6 +256,9 @@ export function VodAudioButton({ onDone }) {
           {!rules && <p className="text-xs text-slate-500">Loading…</p>}
         </div>
       </Modal>
+      <Confirm open={ask} danger={false} title="Apply the audio languages?"
+        message={`${andList(langs.map((l) => l.label))}: the movies${rules?.series !== false ? " and series" : ""} go into the categories of their languages${m.picked.length ? `, ${nn(m.picked.length, "category")} linked` : ""}. Nothing is changed before you confirm.`}
+        onCancel={() => setAsk(false)} onConfirm={() => { setAsk(false); run("apply"); }} />
     </>
   );
 }
@@ -267,7 +273,7 @@ export function useVodViewers() {
 export const viewersCol = (v, kind, prefix) => ({
   key: "viewers", label: "Viewers", render: (r) => {
     const n = v?.[kind]?.[r.id] || 0;
-    return <span className={cx("inline-flex items-center gap-1 font-mono text-[11px]", n ? "text-blue-300" : "text-slate-600")} data-testid={`${prefix}-viewers-${r.id}`} title={`${n} watching now`}><Eye className="w-3 h-3" />{n}</span>;
+    return <ViewersCount n={n} kind={{ movies: "movie", episodes: "episode" }[kind] || kind} id={r.id} title={r.name || r.title || `#${r.id}`} testid={`${prefix}-viewers-${r.id}`} />;
   },
 });
 

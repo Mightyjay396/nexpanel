@@ -131,7 +131,8 @@ put_status(M) -> np_cache:lput(np_audio_status, M).
 
 running() -> case np_cache:lget(np_audio_status) of #{<<"state">> := St} when St =:= <<"scanning">>; St =:= <<"applying">> -> true; _ -> false end.
 
-%% read the audio tracks (rescan: every file again, else the ones not read yet), then apply the rules
+%% read the audio tracks (rescan: every file again, else the ones not read yet), then apply the rules (not when the
+%% admin only reads the files: nothing changes until he presses Apply)
 scan(Opts) ->
     case running() of
         true -> {error, <<"A scan is already running">>};
@@ -174,7 +175,11 @@ job(Opts) ->
             {D1 + length(B), E2}
         end, {D, E}, chunks(lists:reverse(L), ?BATCH))
     end, {0, 0}, BySrv),
-    finish(Opts, Done, Errs).
+    case maps:get(apply, Opts, true) of
+        true -> finish(Opts, Done, Errs);
+        false -> put_status(#{<<"state">> => <<"done">>, <<"done">> => Done, <<"total">> => Done, <<"errors">> => Errs, <<"finished">> => np_util:now(),
+                              <<"started">> => maps:get(<<"started">>, np_cache:lget(np_audio_status), np_util:now()), <<"result">> => #{<<"read">> => Done - Errs}})
+    end.
 
 %% one call to the server's engine; a file it cannot read is kept as read (no track), a server that does not answer: later
 batch(Srv, Items) ->

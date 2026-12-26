@@ -119,7 +119,19 @@ handle(<<"DELETE">>, [<<"transcode_logos">>, Id], Req, U) ->
                        np_log:act(U, np_util:ip(Req), <<"delete_logo">>, <<"transcode_logo">>, I, #{}),
                        #{<<"ok">> => true}
                end);
-handle(<<"GET">>, [<<"connections">>], Req, _U) -> np_util:ok(Req, np_lines:connections(all));
+%% ?t=live|movie|episode|series&id=N: who watches that channel / movie / episode / series now (like XUI)
+handle(<<"GET">>, [<<"connections">>], Req, _U) ->
+    Qs = np_util:qs(Req),
+    All = np_lines:connections(all),
+    Id = np_util:int(maps:get(<<"id">>, Qs, 0), 0),
+    Of = fun(Ty, Ids) -> [M || M = #{<<"type">> := T, <<"content_id">> := C} <- All, T =:= Ty, lists:member(np_util:int(C, 0), Ids)] end,
+    np_util:ok(Req, case maps:get(<<"t">>, Qs, <<>>) of
+        <<"live">> -> Of(<<"live">>, [Id]);
+        <<"movie">> -> Of(<<"movie">>, [Id]);
+        <<"episode">> -> Of(<<"series">>, [Id]);
+        <<"series">> -> Of(<<"series">>, [E || #{<<"id">> := E} <- np_db:rows("SELECT id FROM episodes WHERE series_id = $1", [Id])]);
+        _ -> All
+    end);
 handle(<<"DELETE">>, [<<"connections">>, Cid], Req, U) ->
     np_lines:kill(Cid),
     np_log:act(U, np_util:ip(Req), <<"kill_connection">>, <<"connection">>, null, #{<<"conn">> => Cid}),
@@ -400,7 +412,7 @@ handle(<<"POST">>, [<<"vod_audio">>, <<"import">>], Req, U) ->
 handle(<<"POST">>, [<<"vod_audio">>, A], Req, U) when A =:= <<"scan">>; A =:= <<"apply">> ->
     {B, R} = np_util:body(Req),
     Re = maps:get(<<"rescan">>, B, false) =:= true,
-    case case A of <<"scan">> -> np_audio:scan(#{rescan => Re}); _ -> np_audio:apply_now() end of
+    case case A of <<"scan">> -> np_audio:scan(#{rescan => Re, apply => false}); _ -> np_audio:apply_now() end of
         ok -> np_log:act(U, np_util:ip(R), <<"audio_", A/binary>>, <<"movies">>, null, #{<<"rescan">> => Re}), np_util:ok(R, #{<<"ok">> => true});
         {error, M} -> np_util:err(R, 409, M)
     end;

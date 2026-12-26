@@ -18,6 +18,7 @@ import { RestartCount, RestartDetails, RestartWindow, StreamStatus } from "./Str
 import { AutoRestartField, restartOn, restartText } from "./AutoRestart";
 import { BouquetsPick, ContainerPick, M3uImport, SeasonAdd, saveBouquets } from "./VodAdd";
 import { VodAudioButton, audioCol, useVodViewers, viewersCol } from "./VodAudio";
+import { ViewersCount } from "../ViewersModal";
 import { CategoriesPick, EpisodeTmdb, FolderImport, ProviderPick, SeriesFolder, SourceField, SubBrowse, VodServers } from "./VodPickers";
 
 // registered provider of the source playing now (source 1 when the channel is off)
@@ -514,7 +515,7 @@ export function Streams({ created = false }) {
         { key: "status", label: "Status", sort: true, render: (r) => <StreamStatus r={r} value={status(r)} onOpen={setRs} /> },
         { key: "servers", label: "Servers", sort: true, prio: 70, render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },
         { key: "mode", label: "Mode", sort: true, prio: 80, render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}{restartOn(r.auto_restart) ? <span className="ml-1.5 text-sky-300" title={`Scheduled restart: ${restartText(r.auto_restart)}`} data-testid={`stream-autorestart-${r.id}`}>· <RotateCw size={10} className="inline -mt-0.5" /> {r.auto_restart.at}</span> : null}</span> },
-        { key: "viewers", label: "Viewers", sort: true, prio: 60, render: (r) => <span className="font-mono text-blue-300" data-testid={`stream-viewers-${r.id}`}>{r._st?.viewers ?? 0}</span> },
+        { key: "viewers", label: "Viewers", sort: true, prio: 60, render: (r) => <ViewersCount n={r._st?.viewers ?? 0} kind="live" id={r.id} title={r.name} testid={`stream-viewers-${r.id}`} /> },
         { key: "bps", label: "Bitrate", sort: true, prio: 85, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-bitrate-${r.id}`}>{r._st ? fmt.kbps(r._st.bps) : "—"}</span> },
         { key: "speed", label: "Speed", sort: true, prio: 62, render: (r) => <StreamSpeed r={r} servers={lk.servers} /> },
         { key: "restarts", label: "Restarts", sort: true, prio: 65, render: (r) => <RestartCount r={r} onOpen={setRs} /> },

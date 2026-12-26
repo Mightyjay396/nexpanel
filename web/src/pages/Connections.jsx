@@ -7,10 +7,10 @@ import { FilterControl, Pager } from "../Filters";
 import { useLookups } from "../Resource";
 
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
-const countryName = (c) => { try { return regionNames.of(c) || c; } catch { return c; } };
+export const countryName = (c) => { try { return regionNames.of(c) || c; } catch { return c; } };
 
 // GeoIP of the viewer's real address (the main sees it, anti-block proxies pass it on)
-function GeoBadge({ r }) {
+export function GeoBadge({ r }) {
   if (!r.cc) return null;
   return <span title={`${countryName(r.cc)}${r.isp ? ` · ${r.isp}` : ""}`} data-testid={`conn-geo-${r.conn_id}`}
     className="text-[10px] font-mono font-semibold px-1.5 h-[18px] inline-flex items-center rounded border border-blue-500/30 bg-blue-500/10 text-blue-200">{r.cc}</span>;

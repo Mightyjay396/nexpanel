@@ -3,6 +3,18 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.33
+
+### Added
+- **Who watches, like XUI**: tap the Viewers count of a movie, an episode or a series (Movies / Series) or of a channel
+  (Live Streams): "Connected clients" lists each line with its IP and country, server, player and duration (the episode
+  for a series), refreshed every 3 seconds, each can be disconnected. Works on a phone.
+
+### Fixed
+- **Audio languages**: "Read the files" saved the choices being made and applied them when the files were read. Reading
+  the files now changes nothing; only Apply does, and it asks first. The automatic runs (every 6 hours, watch folder
+  titles) use the rules already applied.
+
 ## 1.6.32
 
 ### Changed
