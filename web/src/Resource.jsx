@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
-import { Search, ChevronRight, ArrowUpDown, Plus, Pencil, Trash2, RefreshCw, X, Columns3 } from "lucide-react";
+import { Search, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Plus, Pencil, Trash2, RefreshCw, X, Columns3 } from "lucide-react";
 import { FilterControl, Pager } from "./Filters";
 
 import { api } from "./api";
@@ -168,7 +168,37 @@ function ColumnPicker({ columns, off, onChange, testid }) {
   );
 }
 
-export function DataTable({ rows, columns: allCols, sel, setSel, sort, onSort, rowActions, loading, testid, onRowClick, expand }) {
+/* every column sorts (tap again: the other way) unless it says sort: false; a list without onSort sorts its rows here */
+const sortVal = (c, r) => (c.sortValue ? c.sortValue(r) : r[c.sortKey || c.key]);
+const cmp = (a, b) => {
+  const na = a === null || a === undefined || a === "", nb = b === null || b === undefined || b === "";
+  if (na || nb) return na && nb ? 0 : na ? 1 : -1;
+  if (typeof a === "boolean" || typeof b === "boolean") return Number(a) - Number(b);
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(Array.isArray(a) ? a.join(", ") : a).localeCompare(String(Array.isArray(b) ? b.join(", ") : b), undefined, { numeric: true, sensitivity: "base" });
+};
+export function sortRows(rows, columns, sort) {
+  const c = sort && columns.find((x) => (x.sortKey || x.key) === sort.key);
+  if (!c) return rows;
+  const d = sort.dir === "desc" ? -1 : 1;
+  return [...rows].sort((a, b) => {
+    const va = sortVal(c, a), vb = sortVal(c, b);
+    const nulls = (va === null || va === undefined || va === "") !== (vb === null || vb === undefined || vb === "");
+    return nulls ? cmp(va, vb) : d * cmp(va, vb);
+  });
+}
+export const nextSort = (k) => (s) => ({ key: k, dir: s?.key === k && s.dir === "asc" ? "desc" : "asc" });
+export function useRowSort(rows, columns) {
+  const [sort, setSort] = useState(null);
+  return [useMemo(() => sortRows(rows, columns, sort), [rows, sort]), { sort, onSort: (k) => setSort(nextSort(k)) }]; // eslint-disable-line react-hooks/exhaustive-deps
+}
+const SortIcon = ({ on, dir }) => (on ? (dir === "desc" ? <ArrowDown className="w-3 h-3 text-blue-400" /> : <ArrowUp className="w-3 h-3 text-blue-400" />) : <ArrowUpDown className="w-3 h-3 opacity-40" />);
+
+export function DataTable({ rows: rawRows, columns: allCols, sel, setSel, sort: outSort, onSort: outOnSort, rowActions, loading, testid, onRowClick, expand }) {
+  const [ownSort, setOwnSort] = useState(null);
+  const sort = outOnSort ? outSort : ownSort;
+  const onSort = outOnSort || ((k) => setOwnSort(nextSort(k)));
+  const rows = useMemo(() => (outOnSort ? rawRows : sortRows(rawRows, allCols, ownSort)), [rawRows, ownSort, outOnSort]); // eslint-disable-line react-hooks/exhaustive-deps
   const all = rows.length > 0 && rows.every((r) => sel?.includes(r.id));
   const [open, setOpen] = useState([]);
   const toggle = (id) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
@@ -204,12 +234,16 @@ export function DataTable({ rows, columns: allCols, sel, setSel, sort, onSort, r
                 <input type="checkbox" data-testid="table-select-all" checked={all} onChange={() => setSel(all ? [] : rows.map((r) => r.id))} className="accent-blue-500" />
               </th>
             )}
-            {columns.map((c) => (
-              <th key={c.key} onClick={() => c.sort && onSort?.(c.sortKey || c.key)} data-testid={c.sort ? `sort-${c.key}` : undefined}
-                className={cx("py-2.5 text-[11px] font-semibold uppercase text-slate-400 border-b border-white/10 bg-side/80 select-none", TH[level], c.sort && "cursor-pointer hover:text-slate-200", c.className)}>
-                <span className="inline-flex items-center gap-1">{c.label}{c.sort && (level < 2 || sort?.key === (c.sortKey || c.key)) && <ArrowUpDown className={cx("w-3 h-3", sort?.key === (c.sortKey || c.key) ? "text-blue-400" : "opacity-40")} />}</span>
-              </th>
-            ))}
+            {columns.map((c) => {
+              const can = c.sort !== false && !!c.label, k = c.sortKey || c.key, on = sort?.key === k;
+              return (
+                <th key={c.key} onClick={() => can && onSort(k)} data-testid={can ? `sort-${c.key}` : undefined} aria-sort={on ? (sort.dir === "desc" ? "descending" : "ascending") : undefined}
+                  title={can ? (on ? `Sorted ${sort.dir === "desc" ? "high to low (Z → A)" : "low to high (A → Z)"}: tap to reverse` : "Tap to sort") : undefined}
+                  className={cx("py-2.5 text-[11px] font-semibold uppercase text-slate-400 border-b border-white/10 bg-side/80 select-none", TH[level], can && "cursor-pointer hover:text-slate-200 transition-colors", on && "text-slate-200", c.className)}>
+                  <span className="inline-flex items-center gap-1">{c.label}{can && (level < 2 || on) && <SortIcon on={on} dir={sort?.dir} />}</span>
+                </th>
+              );
+            })}
             {rowActions && <th className={cx("lg:sticky lg:right-0 lg:z-[1] py-2.5 border-b border-white/10 bg-side text-right lg:shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)] text-[11px] font-semibold uppercase tracking-wider text-slate-400", PAD[level])}>Actions</th>}
           </tr>
         </thead>
@@ -402,7 +436,7 @@ export default function ResourcePage(props) {
         </div>
         <DataTable testid={`${testid}-table`} rows={rows} columns={columns} loading={loading} onRowClick={onRowClick} expand={expand}
           sel={bulk.length ? sel : undefined} setSel={bulk.length ? setSel : undefined}
-          sort={sort} onSort={(k) => setSort((s) => ({ key: k, dir: s?.key === k && s.dir === "asc" ? "desc" : "asc" }))}
+          sort={sort} onSort={(k) => { setSort(nextSort(k)); setPage(1); }}
           rowActions={(r) => (
             <div className="inline-flex items-center gap-0.5">
               {rowActions?.(r, ctx)}

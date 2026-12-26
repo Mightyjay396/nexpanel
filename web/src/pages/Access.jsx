@@ -78,7 +78,7 @@ export function Groups() {
         { key: "name", label: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
         { key: "is_admin", label: "Type", render: (r) => <Status value={r.is_admin ? "online" : "active"} label={r.is_admin ? "Admin" : "Reseller"} testid={`group-kind-${r.id}`} /> },
         { key: "permissions", label: "Permissions", render: (r) => <span className="font-mono text-slate-400">{(r.permissions || []).includes("*") ? "Full access" : (r.permissions || []).length}</span> },
-        { key: "packages", label: "Packages", render: (r) => <span className="font-mono text-slate-400">{r.is_admin ? "—" : (r.package_ids || []).length}</span> },
+        { key: "packages", label: "Packages", sortKey: "package_ids", render: (r) => <span className="font-mono text-slate-400">{r.is_admin ? "—" : (r.package_ids || []).length}</span> },
         { key: "members", label: "Members", render: (r) => <span className="font-mono" data-testid={`group-members-${r.id}`}>{r.members}</span> },
       ]}
     />
@@ -144,7 +144,7 @@ export function AccessCodes() {
         columns={[
           { key: "code", label: "Address", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-blue-300" data-testid={`access-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-access-${r.id}`} /></span> },
           { key: "kind", label: "For", render: (r) => <span data-testid={`access-kind-${r.id}`}>{KIND[r.kind] || r.kind}</span> },
-          { key: "groups", label: "Groups", render: (r) => <span className="text-slate-400">{r.kind === "mag" ? "—" : (r.group_ids || []).length ? (r.group_ids || []).map((g) => (lk.groups || []).find((x) => x.id === g)?.name || g).join(", ") : "All"}</span> },
+          { key: "groups", label: "Groups", sortKey: "group_ids", render: (r) => <span className="text-slate-400">{r.kind === "mag" ? "—" : (r.group_ids || []).length ? (r.group_ids || []).map((g) => (lk.groups || []).find((x) => x.id === g)?.name || g).join(", ") : "All"}</span> },
           { key: "whitelist", label: "IPs", render: (r) => <span className="font-mono text-slate-400">{r.whitelist ? r.whitelist.split(/[\s,;]+/).filter(Boolean).length : "Any"}</span> },
           { key: "enabled", label: "State", render: (r) => <CodeSwitch r={r} done={() => setRk((x) => x + 1)} /> },
         ]}

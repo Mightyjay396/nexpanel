@@ -278,7 +278,7 @@ export const viewersCol = (v, kind, prefix) => ({
 });
 
 export const audioCol = (prefix) => ({
-  key: "audio", label: "Audio", render: (r) => (
+  key: "audio", label: "Audio", sortKey: "audio_lang", render: (r) => (
     <span className="flex flex-wrap items-center gap-1" data-testid={`${prefix}-audio-${r.id}`}>
       {r.audio_lang ? <span className={cx("px-1.5 rounded text-[10px] font-mono uppercase", r.audio_of ? "bg-purple-500/20 text-purple-200" : "bg-blue-500/20 text-blue-200")}
         title={r.audio_of ? `Language entry of #${r.audio_of}: follows it` : "Starts with this language"}>{r.audio_lang}{r.audio_of ? " · copy" : ""}</span> : null}

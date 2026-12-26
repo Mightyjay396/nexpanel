@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Search, Trash2, X } from "lucide-react";
 import { api, fmt } from "../api";
-import { DataTable, useLookups } from "../Resource";
+import { DataTable, nextSort, useLookups } from "../Resource";
 import { FilterControl, Pager } from "../Filters";
 import { Button, Card, Confirm, Go, Input, PageHead, cx, useToast } from "../ui";
 import { useUrlTab } from "../urlAction";
@@ -108,14 +108,15 @@ export function LogTable({ base, kind, columns, filters = [], lookups, testid, c
   const [fv, setFv] = useState({});
   const [page, setPage] = useState(1);
   const [per, setPer] = useState(50);
+  const [sort, setSort] = useState(null);
   const [data, setData] = useState({ rows: [], total: 0 });
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     setLoading(true);
-    const query = { q, page, per_page: per, ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)) };
+    const query = { q, page, per_page: per, ...(sort ? { sort: sort.key, dir: sort.dir } : {}), ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)) };
     const t = setTimeout(() => api(`${base}/${kind}`, { query }).then(setData).catch(() => {}).finally(() => setLoading(false)), 200);
     return () => clearTimeout(t);
-  }, [base, kind, q, fv, page, per, ver]);
+  }, [base, kind, q, fv, page, per, ver, sort]);
   const set = (x) => { setFv({ ...fv, ...x }); setPage(1); };
   const filtered = !!q || Object.values(fv).some(Boolean);
   // Clear (GitHub #17): the entries the search and filters show, every entry without any
@@ -142,7 +143,7 @@ export function LogTable({ base, kind, columns, filters = [], lookups, testid, c
       {clearable && <Confirm open={ask} busy={busy} title={filtered ? "Delete these entries" : "Clear the client logs"} onCancel={() => setAsk(false)} onConfirm={clear}
         message={filtered ? `The ${data.total} entr${data.total === 1 ? "y" : "ies"} matching the search and filters are deleted for good. The other entries stay.`
           : `Every entry of Client logs (${data.total}) is deleted for good. New refused connections keep being logged.`} />}
-      <DataTable testid={`${testid}-table-${kind}`} rows={data.rows || []} columns={columns} loading={loading} />
+      <DataTable testid={`${testid}-table-${kind}`} rows={data.rows || []} columns={columns} loading={loading} sort={sort} onSort={(k) => { setSort(nextSort(k)); setPage(1); }} />
       <Pager total={data.total || 0} page={page} per={per} setPage={setPage} setPer={setPer} testid={testid} />
     </>
   );

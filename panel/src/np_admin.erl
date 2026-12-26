@@ -130,6 +130,8 @@ handle(<<"GET">>, [<<"connections">>], Req, _U) ->
         <<"movie">> -> Of(<<"movie">>, [Id]);
         <<"episode">> -> Of(<<"series">>, [Id]);
         <<"series">> -> Of(<<"series">>, [E || #{<<"id">> := E} <- np_db:rows("SELECT id FROM episodes WHERE series_id = $1", [Id])]);
+        %% Servers: who is connected to this server now
+        <<"server">> -> [M || M <- All, np_util:int(maps:get(<<"node">>, M, 1), 1) =:= Id];
         _ -> All
     end);
 handle(<<"DELETE">>, [<<"connections">>, Cid], Req, U) ->
@@ -1651,9 +1653,16 @@ logs(Kind, Req, Scope) ->
     Off = (max(np_util:int(np_util:qv(Req, <<"page">>), 1), 1) - 1) * Per,
     {From, Cols, W, P} = logs_where(Kind, np_util:qs(Req), Scope),
     N = length(P),
-    Sql = ["SELECT json_build_object('total', (SELECT count(*) FROM ", From, " WHERE ", W, "), 'rows', coalesce((SELECT json_agg(y) FROM (SELECT ", Cols, " FROM ", From,
-           " WHERE ", W, " ORDER BY x.id DESC LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") y), '[]'))"],
-    {ok, J} = np_db:json(iolist_to_binary(Sql), P ++ [Per, Off]),
+    %% any column sorts (sort=column&dir=asc|desc), the newest first by default
+    {Order, SP} = case np_util:qv(Req, <<"sort">>) of
+                      S when is_binary(S), S =/= <<>> ->
+                          D = case np_util:qv(Req, <<"dir">>) of <<"desc">> -> " DESC"; _ -> " ASC" end,
+                          {["to_jsonb(z) -> $", integer_to_list(N + 3), D, " NULLS LAST, z.id DESC"], [S]};
+                      _ -> {"z.id DESC", []}
+                  end,
+    Sql = ["SELECT json_build_object('total', (SELECT count(*) FROM ", From, " WHERE ", W, "), 'rows', coalesce((SELECT json_agg(y) FROM (SELECT * FROM (SELECT ", Cols, " FROM ", From,
+           " WHERE ", W, ") z ORDER BY ", Order, " LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") y), '[]'))"],
+    {ok, J} = np_db:json(iolist_to_binary(Sql), P ++ [Per, Off] ++ SP),
     np_util:ok(Req, J).
 
 %% Logs > Client logs > Clear (GitHub #17): the entries the search and filters show, every entry without any

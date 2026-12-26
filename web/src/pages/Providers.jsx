@@ -125,9 +125,9 @@ export default function Providers() {
           { key: "name", label: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
           { key: "url", label: "Server", className: "max-w-[220px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400">{r.url}</span> },
           { key: "status", label: "Account", render: (r) => { const [v, l] = provStatus(r); return <span title={r.status}><Status value={v} label={l} testid={`provider-status-${r.id}`} /></span>; } },
-          { key: "cons", label: "Connections", render: (r) => <span className="font-mono" data-testid={`provider-cons-${r.id}`}>{r.active_cons ?? "—"}<span className="text-slate-600">/{r.max_connections ?? "—"}</span></span> },
+          { key: "cons", label: "Connections", sortKey: "active_cons", render: (r) => <span className="font-mono" data-testid={`provider-cons-${r.id}`}>{r.active_cons ?? "—"}<span className="text-slate-600">/{r.max_connections ?? "—"}</span></span> },
           { key: "expires_at", label: "Expires", render: (r) => <span className="font-mono text-slate-400">{r.expires_at ? fmt.date(r.expires_at) : "—"}</span> },
-          { key: "imported", label: "Imported", render: (r) => <span className="font-mono text-[11px]">
+          { key: "imported", label: "Imported", sortKey: "live_count", render: (r) => <span className="font-mono text-[11px]">
             <Go to={`/streams?provider_id=${r.id}`} testid={`provider-live-${r.id}`} className="text-blue-300">{r.live_count} live</Go> · <Go to={`/movies?provider_id=${r.id}`} testid={`provider-movies-${r.id}`} className="text-blue-300">{r.movie_count} movies</Go> · <span className="text-slate-400">{r.series_count} series</span></span> },
         ]}
         rowActions={(r, ctx) => <>

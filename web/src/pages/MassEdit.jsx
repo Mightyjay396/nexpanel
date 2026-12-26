@@ -4,7 +4,7 @@ import { api } from "../api";
 import { DatePick } from "../DatePick";
 import { useAuth } from "../App";
 import { can } from "../perms";
-import { DataTable, useLookups } from "../Resource";
+import { DataTable, nextSort, useLookups } from "../Resource";
 import { LookupSelect, Pager } from "../Filters";
 import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "../ui";
 import { FORMATS } from "./Business";
@@ -154,12 +154,13 @@ function useItems(kind) {
   const [all, setAll] = useState(false);
   const [data, setData] = useState({ total: 0, rows: [] });
   const [loading, setLoading] = useState(false);
+  const [sort, setSort] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
     // every episode of every series, the newest first; a series picked: its seasons in order
-    const sort = kind === "episodes" && !filter.series_id ? { sort: "id", dir: "desc" } : {};
-    api(`/admin/${kind}`, { query: { ...withLive(kind, filter), ...sort, page, per_page: per } }).then(setData).catch(() => setData({ total: 0, rows: [] })).finally(() => setLoading(false));
-  }, [kind, filter, page, per]);
+    const order = sort ? { sort: sort.key, dir: sort.dir } : kind === "episodes" && !filter.series_id ? { sort: "id", dir: "desc" } : {};
+    api(`/admin/${kind}`, { query: { ...withLive(kind, filter), ...order, page, per_page: per } }).then(setData).catch(() => setData({ total: 0, rows: [] })).finally(() => setLoading(false));
+  }, [kind, filter, page, per, sort]);
   useEffect(load, [load]);
   useEffect(() => {
     if ((filter.q || "") === q) return undefined;
@@ -170,7 +171,7 @@ function useItems(kind) {
   const setF = (k, v) => { setFilter((f) => ({ ...f, ...(typeof k === "object" ? k : { [k]: v }) })); setPage(1); };
   const count = all ? data.total : sel.length;
   const target = all ? { all: true, filter: withLive(kind, filter) } : { ids: sel };
-  return { q, setQ, filter, setF, page, setPage, per, setPer, sel, setSel, all, setAll, data, loading, load, count, target };
+  return { q, setQ, filter, setF, page, setPage, per, setPer, sel, setSel, all, setAll, data, loading, load, count, target, sort, setSort };
 }
 
 // header checkbox adds / removes this page only: the selection is kept across pages
@@ -206,7 +207,7 @@ function StepItems({ kind, it, lookups }) {
         {!it.all && it.sel.length > 0 && <span className="text-slate-500">kept when you change page</span>}
         {!it.all && it.sel.length > 0 && <button className="text-slate-400 hover:text-slate-200 inline-flex items-center gap-1" onClick={() => it.setSel([])} data-testid="mass-clear-selection"><X className="w-3 h-3" />Clear</button>}
       </div>
-      <DataTable rows={it.data.rows} columns={cols} sel={it.all ? undefined : it.sel} setSel={it.all ? undefined : pageSel(it.sel, it.data.rows, it.setSel)} loading={it.loading} testid="mass-table" />
+      <DataTable rows={it.data.rows} columns={cols} sel={it.all ? undefined : it.sel} setSel={it.all ? undefined : pageSel(it.sel, it.data.rows, it.setSel)} loading={it.loading} sort={it.sort} onSort={(k) => { it.setSort(nextSort(k)); it.setPage(1); }} testid="mass-table" />
       <Pager total={it.data.total} page={it.page} per={it.per} setPage={it.setPage} setPer={it.setPer} testid="mass-table" sizes={MASS_SIZES} />
     </Card>
   );

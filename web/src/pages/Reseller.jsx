@@ -265,7 +265,7 @@ export function SubResellers() {
           { key: "group_name", label: "Group", render: (r) => <span data-testid={`sub-group-${r.id}`}>{r.group_name}</span> },
           { key: "parent_name", label: "Under", render: (r) => <span className="text-slate-400">{r.parent_id === user.id ? "You" : r.parent_name}</span> },
           { key: "credits", label: "Credits", render: (r) => <span className="font-mono text-emerald-300" data-testid={`sub-credits-${r.id}`}>{fmt.credits(r.credits)}</span> },
-          { key: "lines", label: "Lines", render: (r) => <span className="font-mono">{r.active_lines}<span className="text-slate-600">/{r.line_count}</span></span> },
+          { key: "lines", label: "Lines", sortKey: "active_lines", render: (r) => <span className="font-mono">{r.active_lines}<span className="text-slate-600">/{r.line_count}</span></span> },
           { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
         ]}
         rowActions={(r) => <IconBtn icon={Coins} title="Credits" tone="success" data-testid={`sub-credits-btn-${r.id}`} onClick={() => setCr(r)} />}

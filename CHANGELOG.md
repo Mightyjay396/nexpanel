@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.35
+
+### Added
+- **Sort every column, like XUI**: tap any column title of any list to sort it, tap again for the other way (an arrow shows
+  which); Movies, Series and Episodes also sort by Viewers, Lines by Status and Conn., and Logs, MAG / Enigma2 and
+  sub-resellers sort on every page, not only the one shown.
+- **Live Connections**: every column sorts; a Type column and a "Clients only / Restreamers only" filter, restreamer
+  lines are marked.
+- **Servers**: tap the Viewers count of a server to see who is connected to it now (line, IP, what they watch, player,
+  duration) and disconnect one.
+
 ## 1.6.34
 
 ### Fixed

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { FileUp, ListPlus } from "lucide-react";
 import { api } from "../api";
-import { DataTable, useLookups } from "../Resource";
+import { DataTable, useLookups, useRowSort } from "../Resource";
 import { Pager } from "../Filters";
 import { Button, Card, Input, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "../ui";
 import { ServerChips } from "./VodPickers";
@@ -90,7 +90,7 @@ function Options({ kinds, o, set, lookups }) {
 
 const COLS = [
   { key: "kind", label: "Type", render: (r) => <span className={{ live: "text-emerald-300", movie: "text-sky-300", episode: "text-violet-300" }[r.kind]}>{{ live: "Live", movie: "Movie", episode: "Episode" }[r.kind]}</span> },
-  { key: "name", label: "Name", render: (r) => (r.kind === "episode" ? `${r.series} · S${String(r.season).padStart(2, "0")}E${String(r.episode).padStart(2, "0")}` : `${r.name}${r.year ? ` (${r.year})` : ""}`) },
+  { key: "name", label: "Name", sortValue: (r) => (r.kind === "movie" || r.kind === "live" ? r.name : `${r.series} ${String(r.season).padStart(3, "0")}${String(r.episode).padStart(4, "0")}`), render: (r) => (r.kind === "episode" ? `${r.series} · S${String(r.season).padStart(2, "0")}E${String(r.episode).padStart(2, "0")}` : `${r.name}${r.year ? ` (${r.year})` : ""}`) },
   { key: "group", label: "Group" },
   { key: "exists", label: "", render: (r) => (r.exists ? <span className="text-amber-300 text-[11px]">already here</span> : "") },
 ];
@@ -150,6 +150,7 @@ export default function ImportList() {
     setBusy(false);
   };
   const shown = useMemo(() => (pv?.items || []).filter((x) => kinds.includes(x.kind) && (tab === "all" || x.kind === tab)), [pv, kinds, tab]);
+  const [sorted, sortP] = useRowSort(shown, COLS);
   const chosen = useMemo(() => (pv?.items || []).filter((x) => kinds.includes(x.kind) && sel.has(x.id)), [pv, kinds, sel]);
   const run = async () => {
     setBusy(true);
@@ -168,7 +169,7 @@ export default function ImportList() {
     }
     setProg(null); setBusy(false);
   };
-  const ids = shown.slice((page - 1) * per, page * per).map((x) => x.id);
+  const ids = sorted.slice((page - 1) * per, page * per).map((x) => x.id);
   const tickPage = (next) => { const s = new Set(sel), on = new Set(next); ids.forEach((id) => (on.has(id) ? s.add(id) : s.delete(id))); setSel(s); };
   const untickShown = () => { const s = new Set(sel); shown.forEach((x) => s.delete(x.id)); setSel(s); };
   return (
@@ -189,7 +190,7 @@ export default function ImportList() {
             <Button className="h-7" onClick={untickShown} data-testid="import-list-select-none">Untick all shown</Button>
             <span className="text-[11px] text-slate-400 font-mono" data-testid="import-list-selected">{chosen.length} ticked</span>
           </div>
-          <DataTable rows={shown.slice((page - 1) * per, page * per)} columns={COLS} sel={ids.filter((id) => sel.has(id))} setSel={tickPage} testid="import-list-table" />
+          <DataTable {...sortP} rows={sorted.slice((page - 1) * per, page * per)} columns={COLS} sel={ids.filter((id) => sel.has(id))} setSel={tickPage} testid="import-list-table" />
           <Pager total={shown.length} page={page} per={per} setPage={setPage} setPer={setPer} testid="import-list-table" sizes={[100, 500, 1000]} />
         </>}
         <div className="flex gap-2">

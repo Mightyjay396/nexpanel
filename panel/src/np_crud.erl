@@ -33,18 +33,18 @@ spec(<<"movies">>) ->
     #{t => "movies", cols => [name, category_id, source, container, proxy_id, user_agent, headers, poster, plot, year, rating, duration_min, genre, enabled, subtitles,
                         tmdb_id, original_name, backdrop, trailer, cast_names, director, release_date, country, age_rating, tmdb_language, category_ids, direct_source,
                         server_id, server_ids, provider_id, provider_ref],
-      search => [id, name, source], filters => [enabled, provider_id, watch_folder_id, server_id], order => "t.id DESC", conds => [cat_cond()],
+      search => [id, name, source], filters => [enabled, provider_id, watch_folder_id, server_id], order => "t.id DESC", conds => [cat_cond()], sort_fun => vod_sort(<<"movies">>),
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT name FROM servers WHERE id = t.server_id) AS server_name, "
                "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name, jsonb_array_length(CASE WHEN jsonb_typeof(t.audio_tracks) = 'array' THEN t.audio_tracks ELSE '[]' END) AS audio_count, "
                "ARRAY(SELECT x->>'lang' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.audio_tracks) = 'array' THEN t.audio_tracks ELSE '[]' END) x) AS audio_langs"};
 spec(<<"series">>) ->
     #{t => "series", cols => [name, category_id, poster, plot, year, rating, genre, enabled, tmdb_id, original_name, backdrop, trailer, cast_names, director,
                         release_date, country, age_rating, episode_run_time, tmdb_language, category_ids, provider_id, provider_ref],
-      search => [id, name, year], filters => [enabled], order => "t.id DESC", conds => [cat_cond()],
+      search => [id, name, year], filters => [enabled], order => "t.id DESC", conds => [cat_cond()], sort_fun => vod_sort(<<"series">>),
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT count(*) FROM episodes WHERE series_id = t.id) AS episode_count"};
 spec(<<"episodes">>) ->
     #{t => "episodes", cols => [series_id, season, episode, title, source, container, proxy_id, plot, duration_min, enabled, subtitles, image, rating, release_date, direct_source, server_id, server_ids],
-      search => [id, title, source], filters => [series_id, season, enabled, container], order => "t.season, t.episode",
+      search => [id, title, source], filters => [series_id, season, enabled, container], order => "t.season, t.episode", sort_fun => vod_sort(<<"episodes">>),
       conds => [{<<"server">>, fun(<<"none">>) -> {"t.server_id IS NULL AND t.server_ids = '{}'", none};
                                   (V) -> {"?::bigint = ANY(t.server_ids || t.server_id)", np_util:int(V)} end},
                 %% Mass edit > Episodes: by the category (main or extra) or the bouquet of their series
@@ -68,6 +68,7 @@ spec(<<"lines">>) ->
     #{t => "lines", cols => [username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, lock_ip, lock_ua, notes, is_restreamer,
                                force_server_id, isp_lock, isp_asn, isp_name, admin_notes, contact, app_message, force_proxy, forced_country],
       search => [id, username, password, notes, contact, max_connections, "to_char(t.expires_at, 'YYYY-MM-DD')"], filters => [owner_id, is_trial, enabled, package_id, is_restreamer], order => "t.id DESC",
+      sort_fun => fun line_sort/3,
       extra => ", (SELECT username FROM users WHERE id = t.owner_id) AS owner_name, (SELECT dns FROM users WHERE id = t.owner_id) AS owner_dns, "
                "(SELECT name FROM packages WHERE id = t.package_id) AS package_name"};
 spec(<<"resellers">>) ->
@@ -288,8 +289,8 @@ page(Spec, Req, W, P) ->
                                   %% computed columns (restart count of the live streams)
                                   {_, true} -> {binary_to_list(S) ++ Dir ++ " NULLS LAST, t.id", []};
                                   _ -> case maps:find(sort_fun, Spec) of
-                                           {ok, SF} -> case SF(S, Dir, length(P) + 3) of none -> Def; R -> R end;
-                                           error -> Def
+                                           {ok, SF} -> case SF(S, Dir, length(P) + 3) of none -> any_sort(Spec, S, Dir, Def); R -> R end;
+                                           error -> any_sort(Spec, S, Dir, Def)
                                        end
                               end
                      end,
@@ -304,6 +305,33 @@ page(Spec, Req, W, P) ->
            "SELECT t.* ", Extra, " FROM ", T, " t WHERE ", W, " ORDER BY ", MOrd, Order,
            " LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") y), '[]'::json))"],
     np_db:json(iolist_to_binary(Sql), P ++ [Per, (Page - 1) * Per] ++ SortP ++ MP).
+
+%% every column of a list sorts: any column of its table (never a hidden one) or any computed column of the list
+any_sort(Spec, S, Dir, Def) ->
+    Hidden = maps:get(hide, Spec, [<<"password_hash">>]),
+    Cols = [C || #{<<"c">> := C} <- np_db:rows("SELECT column_name::text AS c FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1",
+                                                [list_to_binary(maps:get(t, Spec))])],
+    Extra = iolist_to_binary(maps:get(extra, Spec, "")),
+    Alias = case re:run(Extra, "\\bAS ([a-z_][a-z0-9_]*)\\s*(?=,|$)", [global, {capture, [1], binary}]) of {match, Ms} -> lists:append(Ms); nomatch -> [] end,
+    case {lists:member(S, Cols) andalso not lists:member(S, Hidden), lists:member(S, Alias)} of
+        {true, _} -> {"t." ++ binary_to_list(S) ++ Dir ++ " NULLS LAST, t.id", []};
+        {_, true} -> {binary_to_list(S) ++ Dir ++ " NULLS LAST, t.id", []};
+        _ -> Def
+    end.
+
+%% Lines: Status (active, trial, expired, disabled) and Conn. (connections now)
+line_sort(<<"status">>, Dir, _) ->
+    {["CASE WHEN NOT t.enabled THEN 3 WHEN t.expires_at < now() THEN 2 WHEN t.is_trial THEN 1 ELSE 0 END", Dir, ", t.expires_at", Dir, " NULLS LAST, t.id"], []};
+line_sort(<<"conns">>, Dir, I) ->
+    N = lists:foldl(fun(#{<<"line_id">> := L}, M) -> maps:update_with(np_util:int(L, 0), fun(X) -> X + 1 end, 1, M); (_, M) -> M end, #{}, np_live:all()),
+    {["coalesce(($", integer_to_list(I), "::jsonb ->> t.id::text)::int, 0)", Dir, ", t.max_connections", Dir, ", t.id"],
+     [np_util:enc(maps:from_list([{integer_to_binary(K), V} || {K, V} <- maps:to_list(N)]))]};
+line_sort(_, _, _) -> none.
+
+%% Movies / Series / Episodes: Viewers (who watches now, like XUI)
+vod_sort(Kind) ->
+    fun(<<"viewers">>, Dir, I) -> {["coalesce(($", integer_to_list(I), "::jsonb ->> t.id::text)::int, 0)", Dir, ", t.id"], [np_util:enc(maps:get(Kind, np_audio:viewers()))]};
+       (_, _, _) -> none end.
 
 get(Spec, Id, Scope) ->
     {W, P} = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], []}, maps:get(scope, Spec, []) ++ Scope),

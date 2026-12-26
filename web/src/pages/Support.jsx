@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus, Send, Lock, Trash2, Check, RefreshCw, Pencil, Undo2 } from "lucide-react";
 import { api, fmt } from "../api";
-import { DataTable, FormFields, useLookups } from "../Resource";
+import { DataTable, FormFields, nextSort, useLookups } from "../Resource";
 import { FilterControl, Pager, useBranchOwners } from "../Filters";
 import { useAuth } from "../App";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Textarea, cx, useToast } from "../ui";
@@ -200,6 +200,7 @@ export function Devices({ admin }) {
   const [fv, setFv] = useState({});
   const [page, setPage] = useState(1);
   const [per, setPer] = useState(50);
+  const [sort, setSort] = useState(null);
   const [data, setData] = useState({ rows: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const { user } = useAuth();
@@ -207,9 +208,9 @@ export function Devices({ admin }) {
   const branch = useBranchOwners(admin ? null : user);
   const load = useCallback(() => {
     setLoading(true);
-    api(base, { query: { kind, q, page, per_page: per, ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)) } })
+    api(base, { query: { kind, q, page, per_page: per, ...(sort ? { sort: sort.key, dir: sort.dir } : {}), ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)) } })
       .then(setData).catch((e) => toast(e.message, "err")).finally(() => setLoading(false));
-  }, [base, kind, q, fv, page, per, toast]);
+  }, [base, kind, q, fv, page, per, toast, sort]);
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   const rows = data.rows || [];
   // XUI MAG / Enigma2 filters: reseller and status of the line
@@ -248,7 +249,7 @@ export function Devices({ admin }) {
           <Input className="w-56" placeholder="MAC, line, model, IP…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} data-testid="devices-search-input" />
           {filters.map((f) => <FilterControl key={f.key} f={f} fv={fv} set={(x) => { setFv({ ...fv, ...x }); setPage(1); }} />)}
         </div>
-        <DataTable testid="devices-table" rows={rows} columns={cols} loading={loading}
+        <DataTable testid="devices-table" rows={rows} columns={cols} loading={loading} sort={sort} onSort={(k) => { setSort(nextSort(k)); setPage(1); }}
           rowActions={(r) => <><NoteBtn line={{ ...r, id: r.line_id }} base={admin ? "/admin" : "/reseller"} admin={!!admin} onDone={load} /><IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(r)} data-testid={`device-edit-${r.id}`} /><IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(r)} data-testid={`device-delete-${r.id}`} /></>} />
         <Pager total={data.total || 0} page={page} per={per} setPage={setPage} setPer={setPer} testid="devices" />
       </Card>

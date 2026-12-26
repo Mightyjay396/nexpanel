@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Server, Plus, RefreshCw, Settings2, Lock, LockOpen, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield, Power, RotateCw, Package, Unplug, Hammer, KeyRound, Terminal, Users, Activity, Cpu, MemoryStick, Boxes, Zap, Copy, Clock, ChevronDown } from "lucide-react";
 import { api, fmt } from "../api";
+import { ViewersCount } from "../ViewersModal";
 import { Button, Card, Confirm, CopyBtn, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
 import { useUrlAction } from "../urlAction";
 import { ServerDomains, hostOf, renewInfo } from "./Domains";
@@ -45,7 +46,7 @@ function Load({ s, wide }) {
   const up = !!s.live;
   return (
     <div className={cx("grid gap-2 grid-cols-2 sm:grid-cols-3", wide && (l.copy ? "xl:grid-cols-7" : "lg:grid-cols-6"))}>
-      <Meter testid={`srv-${s.id}-clients`} icon={Users} label="Viewers" value={l.clients ?? "—"} sub={s.max_clients ? `max ${s.max_clients}` : "no limit"}
+      <Meter testid={`srv-${s.id}-clients`} icon={Users} label="Viewers" value={l.clients == null ? "—" : <ViewersCount n={l.clients} kind="server" id={s.id} title={s.name} testid={`srv-${s.id}-viewers-btn`} />} sub={s.max_clients ? `max ${s.max_clients}` : "no limit"}
         gauge={s.max_clients ? (up ? pct(l.clients || 0, s.max_clients) : null) : undefined} />
       <Meter testid={`srv-${s.id}-out`} icon={Activity} label="Output" value={l.out_mbps != null ? `${Number(l.out_mbps).toFixed(1)} Mb/s` : "—"} sub="to viewers" />
       <Meter testid={`srv-${s.id}-cpu`} icon={Cpu} label="CPU" value={l.cpu != null ? `${l.cpu}%` : "—"} sub={l.cores ? `${l.cores} cores` : ""} gauge={l.cpu != null ? Number(l.cpu) : null} />

@@ -28,8 +28,10 @@ function ViewersList({ kind, id, title, onClose }) {
           {(rows || []).map((r) => (
             <div key={r.conn_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-white/10 px-3 py-2 text-xs" data-testid={`viewer-${r.conn_id}`}>
               <Go to={`/lines?open=${r.line_id}&q=${encodeURIComponent(r.username || "")}`} className="font-mono text-blue-300 min-w-[7rem]" testid={`viewer-line-${r.conn_id}`}>{r.username}</Go>
+              {r.is_restreamer && <span className="px-1.5 py-0.5 rounded border border-cyan-500/30 bg-cyan-500/10 text-[10px] font-medium text-cyan-300" data-testid={`viewer-restreamer-${r.conn_id}`}>Restreamer</span>}
               <span className="inline-flex items-center gap-1.5 font-mono text-slate-200">{r.ip}<GeoBadge r={r} /></span>
-              <span className="font-mono text-[11px] text-slate-400">{server(r)}</span>
+              {kind === "server" ? <span className="text-slate-200 truncate max-w-[16rem]" data-testid={`viewer-content-${r.conn_id}`}><span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1.5">{r.type}</span>{r.content_name}</span>
+                : <span className="font-mono text-[11px] text-slate-400">{server(r)}</span>}
               {kind === "series" && <span className="text-slate-400">{(r.content_name || "").match(/S\d+E\d+$/)?.[0]}</span>}
               <span className="text-slate-400 truncate max-w-[16rem]" title={r.ua}>{r.ua || "—"}</span>
               <span className="font-mono text-emerald-300">{fmt.dur(r.duration)}</span>

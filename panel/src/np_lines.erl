@@ -1067,14 +1067,14 @@ connections(Owner) ->
            end,
     Names = names([np_util:int(maps:get(<<"line_id">>, M)) || M <- Rows]),
     lists:sort(fun(A, B) -> maps:get(<<"duration">>, A) =< maps:get(<<"duration">>, B) end,
-               [M#{<<"username">> => U, <<"line_type">> => T} || M <- Rows, {U, T} <- [maps:get(np_util:int(maps:get(<<"line_id">>, M)), Names, {<<"?">>, <<"direct">>})]]).
+               [M#{<<"username">> => U, <<"line_type">> => T, <<"is_restreamer">> => R} || M <- Rows, {U, T, R} <- [maps:get(np_util:int(maps:get(<<"line_id">>, M)), Names, {<<"?">>, <<"direct">>, false})]]).
 
-%% username + XUI connection type of each line: MAG / Enigma2 box, trial, or direct
+%% username + XUI connection type of each line: MAG / Enigma2 box, trial, or direct; restreamer line or client
 names([]) -> #{};
 names(Ids) ->
-    maps:from_list([{I, {N, case {D, Tr} of {K, _} when is_binary(K) -> K; {_, true} -> <<"trial">>; _ -> <<"direct">> end}}
-                    || #{<<"id">> := I, <<"username">> := N, <<"dev">> := D, <<"is_trial">> := Tr}
-                           <- np_db:rows("SELECT id, username, is_trial, (SELECT kind FROM devices WHERE line_id = lines.id LIMIT 1) AS dev FROM lines WHERE id = ANY($1::bigint[])", [lists:usort(Ids)])]).
+    maps:from_list([{I, {N, case {D, Tr} of {K, _} when is_binary(K) -> K; {_, true} -> <<"trial">>; _ -> <<"direct">> end, Rs =:= true}}
+                    || #{<<"id">> := I, <<"username">> := N, <<"dev">> := D, <<"is_trial">> := Tr, <<"is_restreamer">> := Rs}
+                           <- np_db:rows("SELECT id, username, is_trial, is_restreamer, (SELECT kind FROM devices WHERE line_id = lines.id LIMIT 1) AS dev FROM lines WHERE id = ANY($1::bigint[])", [lists:usort(Ids)])]).
 
 kill(Cid) ->
     Node = case np_live:field(Cid, <<"node">>) of N when is_binary(N), N =/= <<>> -> N; _ -> <<"1">> end,

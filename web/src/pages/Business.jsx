@@ -99,7 +99,7 @@ export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers
   { key: "package_name", label: "Package", render: (r) => <Go to={showOwner === true && r.package_id ? `/packages?open=${r.package_id}` : null} testid={`line-package-${r.id}`} className="text-slate-400">{r.package_name || "—"}</Go> },
   { key: "expires_at", label: "Expires", sort: true, render: (r) => <span className="font-mono" data-testid={`line-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
   { key: "conns", label: "Conn.", render: (r) => <span className="font-mono"><span className={r.active_cons ? "text-emerald-300" : "text-slate-500"}>{r.active_cons ?? 0}</span><span className="text-slate-600">/{r.max_connections}</span></span> },
-  ...(geo ? [{ key: "live", label: "IP / ISP", render: (r) => <LineGeo r={r} /> }] : []),
+  ...(geo ? [{ key: "live", label: "IP / ISP", sortKey: "last_ip", render: (r) => <LineGeo r={r} /> }] : []),
   { key: "last_seen", label: "Last seen", render: (r) => <span className="font-mono text-slate-500">{fmt.dateTime(r.last_seen)}</span> },
 ];
 
@@ -321,7 +321,7 @@ export function Resellers() {
         columns={[
           { key: "username", label: "Username", sort: true, render: (r) => <span className="font-mono text-blue-300">{r.username}</span> },
           { key: "credits", label: "Credits", sort: true, render: (r) => <span className="font-mono text-emerald-300" data-testid={`reseller-credits-${r.id}`}>{fmt.credits(r.credits)}</span> },
-          { key: "lines", label: "Lines", render: (r) => <Go to={`/lines?owner_id=${r.id}`} testid={`reseller-lines-${r.id}`} className="font-mono">{r.active_lines}<span className="text-slate-600">/{r.line_count}</span></Go> },
+          { key: "lines", label: "Lines", sortKey: "active_lines", render: (r) => <Go to={`/lines?owner_id=${r.id}`} testid={`reseller-lines-${r.id}`} className="font-mono">{r.active_lines}<span className="text-slate-600">/{r.line_count}</span></Go> },
           { key: "group_name", label: "Group", render: (r) => <span data-testid={`reseller-group-${r.id}`}>{r.group_name || "—"}</span> },
           { key: "parent_name", label: "Owner", render: (r) => <Go to={r.parent_id ? `/resellers?open=${r.parent_id}` : null} testid={`reseller-owner-${r.id}`} className="text-slate-400">{r.parent_name || "—"}</Go> },
           { key: "sub_count", label: "Subs", render: (r) => <span className="font-mono text-slate-400">{r.sub_count}</span> },
@@ -358,11 +358,11 @@ export function Packages() {
       ]}
       columns={[
         { key: "name", label: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
-        { key: "type", label: "Type", render: (r) => <Status value={r.is_trial ? "trial" : "active"} label={r.is_trial ? "Trial" : "Paid"} /> },
-        { key: "duration", label: "Duration", render: (r) => <span className="font-mono">{r.is_trial ? `${r.trial_hours} h` : `${r.duration_days} days`}</span> },
+        { key: "type", label: "Type", sortKey: "is_trial", render: (r) => <Status value={r.is_trial ? "trial" : "active"} label={r.is_trial ? "Trial" : "Paid"} /> },
+        { key: "duration", label: "Duration", sortKey: "duration_days", render: (r) => <span className="font-mono">{r.is_trial ? `${r.trial_hours} h` : `${r.duration_days} days`}</span> },
         { key: "max_connections", label: "Connections", render: (r) => <span className="font-mono">{r.max_connections}</span> },
         { key: "credit_cost", label: "Cost", render: (r) => <span className="font-mono text-emerald-300">{r.is_trial ? "Free" : fmt.credits(r.credit_cost)}</span> },
-        { key: "bouquets", label: "Bouquets", render: (r) => <span className="font-mono text-slate-400">{(r.bouquet_ids || []).length}</span> },
+        { key: "bouquets", label: "Bouquets", sortKey: "bouquet_ids", render: (r) => <span className="font-mono text-slate-400">{(r.bouquet_ids || []).length}</span> },
         { key: "forced_country", label: "Country", render: (r) => <span className="font-mono text-slate-400" title={countryName(r.forced_country)} data-testid={`package-country-${r.id}`}>{r.forced_country || "—"}</span> },
         { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
       ]}
@@ -401,7 +401,7 @@ function ProxyGroups({ lookups, reloadKey, onChange }) {
       ]}
       columns={[
         { key: "name", label: "Name", render: (r) => <span className="inline-flex items-center gap-2 font-medium" data-testid={`proxy-group-name-${r.id}`}><Layers className="w-3.5 h-3.5 text-purple-300" />{r.name}</span> },
-        { key: "proxies", label: "Proxies", render: (r) => <span className="text-[11px] text-slate-300" data-testid={`proxy-group-members-${r.id}`} title={(r.proxy_names || []).join(", ")}>
+        { key: "proxies", label: "Proxies", sortKey: "enabled_count", render: (r) => <span className="text-[11px] text-slate-300" data-testid={`proxy-group-members-${r.id}`} title={(r.proxy_names || []).join(", ")}>
           <span className="font-mono text-slate-100">{(r.proxy_ids || []).length}</span>{(r.proxy_names || []).length ? ` · ${r.proxy_names.slice(0, 4).join(", ")}${r.proxy_names.length > 4 ? ", ..." : ""}` : " · empty"}</span> },
         { key: "enabled_count", label: "Enabled", render: (r) => <span className="font-mono text-slate-400" data-testid={`proxy-group-enabled-${r.id}`}>{r.enabled_count}/{(r.proxy_ids || []).length}</span> },
       ]}
@@ -443,9 +443,9 @@ export function SourceProxies({ openNew, lookups, reloadKey, onSaved }) {
       ]}
       columns={[
         { key: "name", label: "Name", render: (r) => <span className="inline-flex items-center gap-2 font-medium"><KeyRound className="w-3.5 h-3.5 text-purple-300" />{r.name}</span> },
-        { key: "group", label: "Group", render: (r) => (r.group_name ? <span data-testid={`src-proxy-group-${r.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-200">{r.group_name}</span>
+        { key: "group", label: "Group", sortKey: "group_name", render: (r) => (r.group_name ? <span data-testid={`src-proxy-group-${r.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-200">{r.group_name}</span>
           : <span data-testid={`src-proxy-group-${r.id}`} className="text-[11px] text-slate-500">No group</span>) },
-        { key: "type", label: "Type", render: (r) => <span data-testid={`src-proxy-type-${r.id}`} className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-white/10 text-slate-300">{pxParse(r.url).type.toUpperCase()}</span> },
+        { key: "type", label: "Type", sortKey: "url", render: (r) => <span data-testid={`src-proxy-type-${r.id}`} className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-white/10 text-slate-300">{pxParse(r.url).type.toUpperCase()}</span> },
         { key: "url", label: "Address", render: (r) => { const p = pxParse(r.url); return <span data-testid={`src-proxy-addr-${r.id}`} className="font-mono text-[11px] text-slate-400">{p.host}:{p.port}{p.username ? " · with login" : ""}</span>; } },
         { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
       ]}

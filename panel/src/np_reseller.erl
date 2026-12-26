@@ -34,6 +34,11 @@ num(N) when is_float(N) -> float_to_binary(N, [{decimals, 2}, compact]);
 num(N) -> np_util:bin(N).
 
 %% what a reseller sees of a line: not the admin's notes or server choice
+%% Sub-resellers: any column sorts (sort=column&dir=asc|desc), the newest first by default
+sub_order(Req) ->
+    D = case {np_util:qv(Req, <<"sort">>), np_util:qv(Req, <<"dir">>)} of {S, <<"asc">>} when is_binary(S), S =/= <<>> -> " ASC"; {S, _} when is_binary(S), S =/= <<>> -> " DESC"; _ -> " DESC" end,
+    ["to_jsonb(x) -> $6", D, " NULLS LAST, x.id DESC"].
+
 lspec() -> (np_crud:spec(<<"lines">>))#{hide => [<<"password_hash">>, <<"admin_notes">>, <<"force_server_id">>]}.
 
 %% Resellers > Edit > Their own domain: written in their M3U links instead of the panel's address
@@ -270,15 +275,16 @@ handle(<<"GET">>, [<<"groups">>], Req, U) ->
                          "WHERE NOT is_admin AND id = ANY($1::bigint[])", [maps:get(<<"subgroup_ids">>, grp(U))]),
     np_util:ok(Req, J);
 handle(<<"GET">>, [<<"subresellers">>], Req, U) ->
-    {ok, J} = np_db:json(
-        "SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (SELECT u.id, u.username, u.email, u.notes, u.dns, u.enabled, u.credits::float8 AS credits, "
+    {ok, J} = np_db:json(iolist_to_binary(
+        ["SELECT coalesce(json_agg(x ORDER BY ", sub_order(Req), "), '[]') FROM (SELECT u.id, u.username, u.email, u.notes, u.dns, u.enabled, u.credits::float8 AS credits, "
         "u.group_id, g.name AS group_name, u.parent_id, p.username AS parent_name, u.last_login, u.created_at, "
         "(SELECT count(*) FROM lines WHERE owner_id = u.id) AS line_count, "
         "(SELECT count(*) FROM lines WHERE owner_id = u.id AND enabled AND (expires_at IS NULL OR expires_at > now())) AS active_lines "
         "FROM users u LEFT JOIN member_groups g ON g.id = u.group_id LEFT JOIN users p ON p.id = u.parent_id "
         "WHERE u.id IN (SELECT id FROM np_tree($1)) AND u.id <> $1 AND ($2 = '' OR u.username ILIKE '%' || $2 || '%' OR u.email ILIKE '%' || $2 || '%' OR u.notes ILIKE '%' || $2 || '%' OR u.id::text = $2) "
-        "AND ($3 = '' OR u.enabled::text = $3) AND ($4 = '' OR u.group_id::text = $4) AND ($5 = '' OR u.parent_id::text = $5)) x",
-        [uid(U), np_util:qv(Req, <<"q">>, <<>>), np_util:qv(Req, <<"enabled">>, <<>>), np_util:qv(Req, <<"group_id">>, <<>>), np_util:qv(Req, <<"parent_id">>, <<>>)]),
+        "AND ($3 = '' OR u.enabled::text = $3) AND ($4 = '' OR u.group_id::text = $4) AND ($5 = '' OR u.parent_id::text = $5)) x"]),
+        [uid(U), np_util:qv(Req, <<"q">>, <<>>), np_util:qv(Req, <<"enabled">>, <<>>), np_util:qv(Req, <<"group_id">>, <<>>), np_util:qv(Req, <<"parent_id">>, <<>>),
+         case np_util:qv(Req, <<"sort">>) of S when is_binary(S), S =/= <<>> -> S; _ -> <<"id">> end]),
     All = json:decode(J),
     Per = min(max(np_util:int(np_util:qv(Req, <<"per_page">>), 50), 1), 1000),
     Page = max(np_util:int(np_util:qv(Req, <<"page">>), 1), 1),

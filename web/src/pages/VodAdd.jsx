@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, ListPlus, Plus, Upload } from "lucide-react";
 import { api } from "../api";
-import { DataTable } from "../Resource";
+import { DataTable, useRowSort } from "../Resource";
 import { Pager } from "../Filters";
 import { Button, Input, Modal, Select, Tabs, Textarea, Toggle, cx, useToast } from "../ui";
 import { FileBrowser, ServerChips } from "./VodPickers";
@@ -137,10 +137,11 @@ export function M3uImport({ lookups, onDone, trigger }) {
   };
   const cols = [
     { key: "kind", label: "Type", render: (r) => <span className={r.kind === "movie" ? "text-sky-300" : "text-violet-300"}>{r.kind === "movie" ? "Movie" : "Episode"}</span> },
-    { key: "name", label: "Title", render: (r) => (r.kind === "movie" ? `${r.name}${r.year ? ` (${r.year})` : ""}` : `${r.series} · S${String(r.season).padStart(2, "0")}E${String(r.episode).padStart(2, "0")}`) },
+    { key: "name", label: "Title", sortValue: (r) => (r.kind === "movie" || r.kind === "live" ? r.name : `${r.series} ${String(r.season).padStart(3, "0")}${String(r.episode).padStart(4, "0")}`), render: (r) => (r.kind === "movie" ? `${r.name}${r.year ? ` (${r.year})` : ""}` : `${r.series} · S${String(r.season).padStart(2, "0")}E${String(r.episode).padStart(2, "0")}`) },
     { key: "group", label: "Group" },
     { key: "exists", label: "", render: (r) => (r.exists ? <span className="text-amber-300 text-[11px]">already here</span> : "") },
   ];
+  const [sorted, sortP] = useRowSort(shown, cols);
   return (
     <>
       <Button icon={Upload} onClick={() => { setOpen(true); reset(); }} data-testid="m3u-import-btn">Import M3U</Button>
@@ -181,8 +182,8 @@ export function M3uImport({ lookups, onDone, trigger }) {
             <Button className="h-7" onClick={() => setSel(sel.filter((id) => !shown.some((x) => x.id === id)))} data-testid="m3u-select-none">Untick all shown</Button>
             <span className="text-[11px] text-slate-400 font-mono" data-testid="m3u-selected">{sel.length} ticked</span>
           </div>
-          <DataTable rows={shown.slice((page - 1) * per, page * per)} columns={cols} sel={sel} setSel={(next) => {
-            const ids = shown.slice((page - 1) * per, page * per).map((x) => x.id);
+          <DataTable {...sortP} rows={sorted.slice((page - 1) * per, page * per)} columns={cols} sel={sel} setSel={(next) => {
+            const ids = sorted.slice((page - 1) * per, page * per).map((x) => x.id);
             setSel([...sel.filter((x) => !ids.includes(x)), ...next.filter((x) => ids.includes(x))]);
           }} testid="m3u-table" />
           <Pager total={shown.length} page={page} per={per} setPage={setPage} setPer={setPer} testid="m3u-table" sizes={[100, 500, 1000]} />

@@ -79,7 +79,7 @@ export default function Recordings() {
         { key: "server_name", label: "Server", render: (r) => <span className="text-[11px] font-mono text-slate-400">{r.server_name || "—"}</span> },
         { key: "status", label: "State", render: (r) => <span title={r.error || ""}><Status value={r.status} testid={`rec-status-${r.id}`} /></span> },
         { key: "bytes", label: "Size", render: (r) => <span className="font-mono text-slate-400">{r.bytes ? fmt.bytes(r.bytes) : "—"}</span> },
-        { key: "movie", label: "Movie", render: (r) => r.movie_id ? <Go to={`/movies?q=${encodeURIComponent(r.title || r.stream_name || "")}`} testid={`rec-movie-${r.id}`} className="text-[11px] text-blue-300">#{r.movie_id}</Go> : <span className="text-slate-600">—</span> },
+        { key: "movie", label: "Movie", sortKey: "movie_id", render: (r) => r.movie_id ? <Go to={`/movies?q=${encodeURIComponent(r.title || r.stream_name || "")}`} testid={`rec-movie-${r.id}`} className="text-[11px] text-blue-300">#{r.movie_id}</Go> : <span className="text-slate-600">—</span> },
       ]}
     />
   );

@@ -30,8 +30,13 @@ list(Who, Qs) ->
     From = " FROM devices d JOIN lines l ON l.id = d.line_id LEFT JOIN users u ON u.id = l.owner_id WHERE ",
     %% the admin note stays private to the administrators
     Cols = case Who of admin -> [?COLS, ", l.admin_notes"]; _ -> ?COLS end,
-    {ok, J} = np_db:json(iolist_to_binary(["SELECT json_build_object('total', (SELECT count(*)", From, W, "), 'rows', coalesce((SELECT json_agg(x) FROM (SELECT ", Cols, From, W,
-                                           " ORDER BY d.id DESC LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") x), '[]'))"]), P ++ [Per, Off]),
+    %% any column sorts (sort=column&dir=asc|desc), the newest first by default
+    {Ord, SP} = case G(<<"sort">>) of
+                    <<>> -> {"z.id DESC", []};
+                    Sk -> {["to_jsonb(z) -> $", integer_to_list(N + 3), case G(<<"dir">>) of <<"desc">> -> " DESC"; _ -> " ASC" end, " NULLS LAST, z.id DESC"], [Sk]}
+                end,
+    {ok, J} = np_db:json(iolist_to_binary(["SELECT json_build_object('total', (SELECT count(*)", From, W, "), 'rows', coalesce((SELECT json_agg(x) FROM (SELECT * FROM (SELECT ", Cols, From, W,
+                                           ") z ORDER BY ", Ord, " LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") x), '[]'))"]), P ++ [Per, Off] ++ SP),
     online(J).
 
 %% online now (connections of the box's line), for the green / red dot like Manage Lines
