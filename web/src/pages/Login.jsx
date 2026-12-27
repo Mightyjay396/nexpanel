@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { Lock, User, ArrowRight } from "lucide-react";
+import { Lock, User, ArrowRight, ShieldCheck } from "lucide-react";
 import { api, auth } from "../api";
 import { useAuth } from "../App";
 import { Button, Input } from "../ui";
 
 export default function Login() {
   const { setUser, info } = useAuth();
-  const [f, setF] = useState({ username: "", password: "" });
+  const [f, setF] = useState({ username: "", password: "", otp: "" });
+  const [otp, setOtp] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -15,10 +16,13 @@ export default function Login() {
     setBusy(true);
     setErr("");
     try {
-      const r = await api("/auth/login", { method: "POST", body: { ...f, access_code: window.NP_CODE || undefined } });
+      const r = await api("/auth/login", { method: "POST", body: { ...f, otp: otp ? f.otp : undefined, access_code: window.NP_CODE || undefined } });
       auth.set(r.token);
       setUser(r.user);
-    } catch (x) { setErr(x.message); }
+    } catch (x) {
+      // two-step login: the password was right, the authenticator code is asked next
+      if (x.data?.otp_required) { if (otp) setErr(x.message); setOtp(true); setF((v) => ({ ...v, otp: "" })); } else setErr(x.message);
+    }
     setBusy(false);
   };
 
@@ -58,6 +62,13 @@ export default function Login() {
               <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
               <Input data-testid="login-password-input" type="password" autoComplete="current-password" placeholder="Password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} className="pl-9 h-10 text-sm" />
             </div>
+            {otp && (
+              <div className="relative" data-testid="login-otp-box">
+                <ShieldCheck className="w-4 h-4 absolute left-3 top-2.5 text-emerald-400" />
+                <Input data-testid="login-otp-input" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={7} placeholder="6-digit code of your authenticator app"
+                  value={f.otp} onChange={(e) => setF({ ...f, otp: e.target.value.replace(/[^0-9 ]/g, "") })} className="pl-9 h-10 text-sm font-mono tracking-widest" />
+              </div>
+            )}
           </div>
           {err && <div data-testid="login-error" className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-md px-3 py-2">{err}</div>}
           <Button type="submit" variant="primary" loading={busy} className="w-full h-10 text-sm" data-testid="login-submit-btn">Sign in <ArrowRight className="w-4 h-4" /></Button>

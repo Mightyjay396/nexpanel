@@ -1,6 +1,6 @@
 -module(np_watch).
 -behaviour(gen_server).
--export([start_link/0, scan_now/1, init/1, handle_call/3, handle_cast/2, handle_info/2, parse/3, forget/2]).
+-export([start_link/0, scan_now/1, init/1, handle_call/3, handle_cast/2, handle_info/2, parse/3, forget/2, se/2]).
 
 %% Watch folders, like XC_VM: every minute, folders whose interval is due are scanned on their server (Go /scan).
 %% New files settled for 30 s are read by the engine (Go /sniff: real container, complete or not) and become movies or
@@ -61,9 +61,20 @@ scan(Id) ->
     R.
 
 scan1(Id) ->
-    F = np_db:row("SELECT * FROM watch_folders WHERE id = $1", [Id]),
+    F = own_kind(np_db:row("SELECT * FROM watch_folders WHERE id = $1", [Id])),
     #{<<"server_id">> := Srv, <<"path">> := Root} = F,
     status(Id, <<"scanning">>),
+    case maps:get(<<"plex_mode">>, F, <<>>) of
+        <<>> -> scan_files(F, Id, Srv, Root);
+        _ ->
+            %% a Plex library: its items come from Plex, not from a folder of the server
+            case np_plex:list(F) of
+                {ok, PRoot, Files, Extra} -> scanned(F#{<<"path">> => PRoot}, #{<<"files">> => Files}, Extra);
+                {error, E} -> np_db:q("UPDATE watch_folders SET last_scan = now(), last_status = $2 WHERE id = $1", [Id, <<"Error: ", E/binary>>])
+            end
+    end.
+
+scan_files(F, Id, Srv, Root) ->
     case np_cluster:node_call(Srv, "/scan", #{<<"path">> => Root, <<"exts">> => nz(maps:get(<<"extensions">>, F)),
                                               <<"flat">> => maps:get(<<"recursive">>, F, true) =:= false}, 180000) of
         {200, B} -> scanned(F, json:decode(B));
@@ -75,7 +86,18 @@ scan1(Id) ->
             np_db:q("UPDATE watch_folders SET last_scan = now(), last_status = $2 WHERE id = $1", [Id, <<"Error: ", Err/binary>>])
     end.
 
-scanned(F = #{<<"id">> := Id, <<"server_id">> := Srv}, Dec) ->
+%% a movie folder never puts a movie in a series category, nor a series folder a show in a movie category
+%% (its type changed after its categories were chosen): those categories count as not set
+own_kind(F = #{<<"kind">> := K}) ->
+    Cs = [C || C <- [maps:get(<<"category_id">>, F), maps:get(<<"fb_category_id">>, F)], is_integer(C)],
+    Ok = [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM categories WHERE kind = $1 AND id = ANY($2::bigint[])", [K, Cs])],
+    maps:map(fun(Key, V) when Key =:= <<"category_id">>; Key =:= <<"fb_category_id">> -> case lists:member(V, Ok) of true -> V; false -> null end;
+                (_, V) -> V end, F).
+
+scanned(F, Dec) -> scanned(F, Dec, #{}).
+
+scanned(F = #{<<"id">> := Id, <<"server_id">> := Srv}, Dec, Extra) ->
+    Stream = maps:get(<<"plex_mode">>, F, <<>>) =:= <<"stream">>,
     Files = maps:get(<<"files">>, Dec, []),
     Sizes = maps:from_list([{P, S} || #{<<"path">> := P, <<"size">> := S} <- Files]),
     Known = sets:from_list([S || #{<<"source">> := S} <- np_db:rows(
@@ -91,9 +113,10 @@ scanned(F = #{<<"id">> := Id, <<"server_id">> := Srv}, Dec) ->
     Verify = lists:sublist([S || #{<<"source">> := S} <- np_db:rows(
         "SELECT source FROM movies WHERE watch_folder_id = $1 UNION ALL SELECT source FROM episodes WHERE watch_folder_id = $1", [Id]),
         maps:is_key(S, Sizes), not maps:is_key(S, Logs)], 2000),
-    Sniff = sniff(Srv, New ++ Verify),
+    %% files read through Plex: the engine cannot open them on the disk
+    Sniff = case Stream of true -> #{}; false -> sniff(Srv, New ++ Verify) end,
     Tmdb = maps:get(<<"use_tmdb">>, F) andalso np_tmdb:enabled(),
-    Ctx = #{tmdb => Tmdb, lang => maps:get(<<"language">>, F), genres => genre_map(maps:get(<<"kind">>, F)), sizes => Sizes, sniff => Sniff},
+    Ctx = maps:merge(Extra, #{tmdb => Tmdb, lang => maps:get(<<"language">>, F), genres => genre_map(maps:get(<<"kind">>, F)), sizes => Sizes, sniff => Sniff}),
     Counts = lists:foldl(fun(P, Acc) ->
         R = case catch add_file(F, P, Ctx) of
                 T = {St, _, _, _} when is_binary(St) -> T;
@@ -102,10 +125,10 @@ scanned(F = #{<<"id">> := Id, <<"server_id">> := Srv}, Dec) ->
         log(F, P, R, #{size => maps:get(P, Sizes, 0), container => container(P, Sniff)}),
         maps:update_with(element(1, R), fun(N) -> N + 1 end, 1, Acc)
     end, #{}, New),
-    Fixed = verify(F, Verify, Sniff, Sizes),
+    Fixed = case Stream of true -> 0; false -> verify(F, Verify, Sniff, Sizes) end,
     Gone = case maps:get(<<"delete_missing">>, F) andalso Files =/= [] of true -> delete_missing(F, Sizes); false -> 0 end,
     _ = Files =/= [] andalso prune(Id, Logs, Sizes),
-    _ = maps:get(<<"auto_subtitles">>, F) andalso attach_subs(Srv, Files, maps:get(<<"subtitles">>, Dec, [])) =:= ok,
+    _ = maps:get(<<"auto_subtitles">>, F) andalso not Stream andalso attach_subs(Srv, Files, maps:get(<<"subtitles">>, Dec, [])) =:= ok,
     _ = maps:get(<<"imported">>, Counts, 0) + maps:get(<<"upgraded">>, Counts, 0) + maps:get(<<"linked">>, Counts, 0) + Fixed + Gone > 0 andalso np_cache:bump() =:= ok,
     Added = maps:get(<<"imported">>, Counts, 0),
     Parts = [io_lib:format("~b ~s", [N, label(K)]) || K <- [<<"linked">>, <<"upgraded">>, <<"duplicate">>, <<"no_match">>, <<"no_category">>, <<"incomplete">>, <<"broken">>, <<"failed">>],
@@ -167,12 +190,21 @@ add_file(F, P, Ctx = #{sniff := Sniff, sizes := Sizes}) ->
                                          "e.g. chmod 644). Added at the next scan once readable">>};
         {true, <<"incomplete">>, _} -> {<<"incomplete">>, <<>>, null, <<"Incomplete file (still downloading or cut): added once it is complete">>};
         {true, <<"unreadable">>, _} -> {<<"broken">>, <<>>, null, <<"Not a readable video file">>};
+        _ when map_get(<<"kind">>, F) =:= <<"movie">> ->
+            %% a series episode ("Show S01E02") in a movie folder is never added as a movie
+            case re:run(filename:basename(P), "(?i)(?:^|[ ._\\-\\[\\(])s\\d{1,4} ?e\\d{1,4}(?![0-9])", [unicode]) of
+                {match, _} -> {<<"no_match">>, filename:basename(P), null, <<"A series episode (S01E02 in its name): it is added by a series watch folder, never as a movie">>};
+                nomatch -> add(F, P, Ctx#{container => container(P, Sniff), size => maps:get(P, Sizes, 0)})
+            end;
         _ -> add(F, P, Ctx#{container => container(P, Sniff), size => maps:get(P, Sizes, 0)})
     end.
 
 add(F = #{<<"kind">> := <<"movie">>}, Path, Ctx = #{tmdb := Tmdb, lang := Lang, container := Cont}) ->
-    {movie, Title, Year} = parse(movie, maps:get(<<"path">>, F), Path),
-    D = case Tmdb of true -> movie_match(F, Path, Title, Year, Lang); false -> undefined end,
+    {movie, Title, Year} = case plex(Path, Ctx) of
+                               #{title := PT, year := PY} when is_binary(PT), PT =/= <<>> -> {movie, PT, PY};
+                               _ -> parse(movie, maps:get(<<"path">>, F), Path)
+                           end,
+    D = case Tmdb of true -> movie_match(F, tagged(Path, Ctx), Title, Year, Lang); false -> undefined end,
     G = fun(K, Def) -> case D of #{K := V} when V =/= null, V =/= <<>> -> V; _ -> Def end end,
     Name = G(<<"name">>, Title),
     Dup = case {G(<<"tmdb_id">>, null), maps:get(<<"duplicate_tmdb">>, F)} of
@@ -205,7 +237,10 @@ add(F = #{<<"kind">> := <<"movie">>}, Path, Ctx = #{tmdb := Tmdb, lang := Lang, 
             end
     end;
 add(F, Path, Ctx) ->
-    case parse(series, maps:get(<<"path">>, F), Path) of
+    case case plex(Path, Ctx) of
+             #{show := Sh, season := Sn, episode := En} when is_binary(Sh), Sh =/= <<>>, En > 0 -> {episode, Sh, Sn, En};
+             _ -> parse(series, maps:get(<<"path">>, F), Path)
+         end of
         {episode, Name, Season, Ep} -> episode(F, Path, Ctx, Name, Season, Ep);
         %% "Show - 1106", "Show E082", "02 Title": placed like Sonarr (absolute number of its "[tvdbid-N]" show)
         {number, Name, FSeason, N} -> {Season, Ep} = np_tmdb:tvdb_number(Path, FSeason, N), episode(F, Path, Ctx, Name, Season, Ep);
@@ -260,6 +295,14 @@ titles(F, Path, TvId, Season, Ep, E) ->
                 _ -> E
             end;
         _ -> E
+    end.
+
+%% what Plex said of this file, and its path with Plex's TMDB / TVDB id ("[tmdbid-603]") for the TMDB match
+plex(Path, Ctx) -> maps:get(Path, maps:get(plex, Ctx, #{}), #{}).
+tagged(Path, Ctx) ->
+    case plex(Path, Ctx) of
+        #{tag := T} when is_binary(T), T =/= <<>> -> <<Path/binary, " ", T/binary>>;
+        _ -> Path
     end.
 
 %% "S01E05", "S2026E05", "S22E1106" (never cut)
@@ -336,7 +379,7 @@ series_id0(F, Name, Path, Ctx = #{tmdb := Tmdb, lang := Lang}) ->
         undefined ->
             Dt = case Tmdb of
                     true ->
-                        case np_tmdb:by_ids(<<"tv">>, Path, Lang) of
+                        case np_tmdb:by_ids(<<"tv">>, tagged(Path, Ctx), Lang) of
                             undefined ->
                                 case np_tmdb:best(<<"tv">>, Name, null, Lang) of
                                     %% fallback title: the show name written in the file name ("Alertes.S06E13" in a folder "Alerts")

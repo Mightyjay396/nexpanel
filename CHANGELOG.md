@@ -3,6 +3,41 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.36
+
+### Added
+- **Plex libraries as watch folders** (like XC_VM): Watch folders > Add > Source Plex, load the libraries of a Plex server
+  and pick one. Movies and shows go through the usual import (TMDB, categories, language versions, duplicates). Two modes:
+  the engine reads the files from Plex (the Plex token stays on the panel, players never see it), or the Plex paths are
+  mapped to a folder of a NexPanel server.
+- **Flussonic servers as providers**: Providers > Add > Type Flussonic (API login of the server). Check shows online /
+  total streams, Import lists every stream with its online status, synced channels follow the renamed streams.
+- **`nexpanel-reset-admin`**: forgot the main admin password? On the panel server, as root:
+  `nexpanel-reset-admin` (new random password) or `nexpanel-reset-admin <name>`. It signs every session of the account
+  out and clears its lock. Never reachable from the panel or the network.
+
+### Security (audit)
+- **Two-step login for admins** (My Account > Two-step login): a 6-digit code of an authenticator app after the password,
+  each code works once; a full admin can turn it off for an admin who lost their phone (Administrators).
+- Local sources (movies, episodes, channels) only ever open video / audio files outside the system and NexPanel folders:
+  a source set to a settings file, a key or a database dump is never sent to a player, links included.
+- Backups: downloading, uploading and restoring are for full admins only (a backup holds every password and key).
+- An account tried from many addresses is locked 15 minutes (3x Maximum login attempts), on top of the per-IP limit.
+- The engine never accepts an empty internal key; its debug profiler is removed.
+- Domain check: never a request to a private / local address, no redirect followed except http -> https of the same host.
+- The first admin password is wiped from the settings file once someone signed in.
+- Known CVEs fixed: Cowboy 2.23.0 + Cowlib 2.24.0, Erlang/OTP 27.3.4.21, Go 1.26.12 (govulncheck: none).
+
+### Fixed
+- Movies and series by year (Settings > Player API): inside each year (2026, 2025, ...) the last added come first, a
+  show by its latest episode (was by title), in the apps, the M3U playlist and Enigma2.
+- **Movies never in series categories, shows never in movie categories**, whatever adds them (watch folder, provider
+  import, API, edit, Mass edit): a category of the other kind becomes the category of the same name of the right kind,
+  else it is dropped; titles already in a category of the other kind are moved at the update.
+- A category that still has titles (or language versions) keeps its type: move them first.
+- Movie watch folders never add a series episode ("Show S01E02") as a movie, and ignore a category of the other kind
+  left from before their type changed.
+
 ## 1.6.35
 
 ### Added

@@ -439,6 +439,8 @@ install -m 755 -o root -g root "$R/deploy/np-cert.sh" /usr/local/sbin/np-cert.sh
 install -m 755 -o root -g root "$R/deploy/np-modpkg.sh" /usr/local/sbin/np-modpkg.sh
 # one-click updates: the panel drops a request file, systemd starts the updater as root
 install -m 755 -o root -g root "$R/deploy/nexpanel-update.sh" /usr/local/sbin/nexpanel-update
+# admin password reset, by root on this server only (never started by the panel: not a route, not in sudoers)
+install -m 700 -o root -g root "$R/deploy/nexpanel-reset-admin.sh" /usr/local/sbin/nexpanel-reset-admin
 cat > /etc/systemd/system/nexpanel-update.path <<'EOF'
 [Unit]
 Description=NexPanel update requests from the panel
@@ -654,6 +656,10 @@ echo "   Panel:     http://${NP_PUBLIC_IP:-<server-ip>}$PORT_SUFFIX/"
 if [ "$MODE" = install ] || [ "$NOBODY_IN" = t ]; then
   echo "   Login:     ${NP_ADMIN_USER:-admin}"
   echo "   Password:  ${NP_ADMIN_PASS:-see NP_ADMIN_PASS in $ENV_FILE}   (change it in My Account; also in $ENV_FILE)"
+  echo "   Forgot it later? On this server, as root: nexpanel-reset-admin"
+elif [ "$NOBODY_IN" = f ] && grep -q '^NP_ADMIN_PASS=.' "$ENV_FILE"; then
+  # someone signed in: the first password is not kept in clear on the server any longer
+  sed -i 's/^NP_ADMIN_PASS=.*/NP_ADMIN_PASS=/' "$ENV_FILE"
 fi
 echo "   Ports:     HTTP $NP_EDGE_PORT, HTTPS ${NP_TLS_PORT:-443} (change them in Servers > Edit server)"
 echo "   Updates:   Updates page in the panel (or run this installer again)"

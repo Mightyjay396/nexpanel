@@ -419,6 +419,23 @@ handle(<<"POST">>, [<<"vod_audio">>, A], Req, U) when A =:= <<"scan">>; A =:= <<
         {error, M} -> np_util:err(R, 409, M)
     end;
 handle(<<"GET">>, [<<"vod_viewers">>], Req, _U) -> np_util:ok(Req, np_audio:viewers());
+%% watch folder form: the libraries of a Plex server, and a Plex account's token (its password is never kept)
+handle(<<"POST">>, [<<"plex">>, <<"sections">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    Tok = case maps:get(<<"token">>, B, <<>>) of
+              T when is_binary(T), T =/= <<>> -> T;
+              _ -> case np_util:int(maps:get(<<"folder_id">>, B, 0), 0) of 0 -> <<>>; Fid -> np_util:bin(np_db:val("SELECT plex_token FROM watch_folders WHERE id = $1", [Fid])) end
+          end,
+    case np_plex:sections(np_util:bin(maps:get(<<"url">>, B, <<>>)), Tok) of
+        {ok, L} -> np_util:ok(R, #{<<"sections">> => L});
+        {error, E} -> np_util:err(R, 400, E)
+    end;
+handle(<<"POST">>, [<<"plex">>, <<"token">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    case np_plex:sign_in(np_util:bin(maps:get(<<"username">>, B, <<>>)), np_util:bin(maps:get(<<"password">>, B, <<>>))) of
+        {ok, T} -> np_util:ok(R, #{<<"token">> => T});
+        {error, E} -> np_util:err(R, 400, E)
+    end;
 handle(<<"POST">>, [<<"watch_folders">>, Id, <<"scan">>], Req, U) ->
     np_watch:scan_now(np_util:int(Id)),
     np_log:act(U, np_util:ip(Req), <<"scan">>, <<"watch_folders">>, np_util:int(Id), #{}),
@@ -508,6 +525,16 @@ handle(<<"POST">>, [<<"backups">>, <<"copy">>], Req, U) ->
     case np_dbbackup:copy_now() of
         ok -> np_log:act(U, np_util:ip(Req), <<"backup_copy">>, <<"backups">>, 0, #{}), np_util:ok(Req, #{<<"ok">> => true});
         {error, E} -> np_util:err(Req, 400, E)
+    end;
+%% an admin who lost their phone: a full admin turns their two-step login off
+handle(<<"POST">>, [<<"admins">>, Id, <<"2fa_reset">>], Req, U) ->
+    N = np_util:int(Id, 0),
+    case np_db:val("SELECT username FROM users WHERE id = $1 AND role = 'admin'", [N]) of
+        Name when is_binary(Name) ->
+            np_totp:reset(N),
+            np_log:act(U, np_util:ip(Req), <<"two_step_reset">>, <<"user">>, N, #{username => Name}),
+            np_util:ok(Req, #{<<"ok">> => true});
+        _ -> np_util:err(Req, 404, <<"No such admin">>)
     end;
 handle(<<"POST">>, [<<"backups">>], Req, U) ->
     case np_dbbackup:create() of
@@ -1433,14 +1460,31 @@ validate(<<"watch_folders">>, B, Id) ->
            end,
     BadCat = [C || F <- [<<"category_id">>, <<"fb_category_id">>], C <- [maps:get(F, B, null)], C =/= null,
                    np_db:val("SELECT kind FROM categories WHERE id = $1", [np_util:int(C)]) =/= K],
-    B1 = case Exts of ok -> B; bad -> B; _ -> B#{<<"extensions">> => Exts} end,
+    B1 = plex_fields(case Exts of ok -> B; bad -> B; _ -> B#{<<"extensions">> => Exts} end, Id),
+    Mode = maps:get(<<"plex_mode">>, B1, <<>>),
+    PUrl = np_util:bin(maps:get(<<"plex_url">>, B1, <<>>)),
+    PUrlBad = re:run(PUrl, "^https?://[^/\\s]+/?$") =:= nomatch,
     if
         Exts =:= bad -> {error, <<"Extensions: letters and digits only, e.g. mkv, mp4">>};
+        Mode =/= <<>>, Mode =/= null, Mode =/= <<"stream">>, Mode =/= <<"path">> -> {error, <<"Plex: play through Plex or from the file">>};
+        is_map_key(<<"plex_url">>, B1), PUrl =/= <<>>, PUrlBad ->
+            {error, <<"Plex address: http://IP:32400">>};
         BadCat =/= [] -> {error, <<"Choose ", (kind_word(K))/binary, " categories for this folder">>};
         Lang =/= <<>> -> case re:run(Lang, "^[a-z]{2}(-[A-Z]{2})?$") of nomatch -> {error, <<"Unknown TMDB language">>}; _ -> {ok, B1#{<<"language">> => Lang}} end;
         true -> {ok, case maps:is_key(<<"language">>, B1) of true -> B1#{<<"language">> => <<>>}; false -> B1 end}
     end;
 validate(_, B, _) -> {ok, B}.
+
+%% a Plex token left empty in the form keeps the saved one; a Plex library needs no folder path of its own
+plex_fields(B, Id) ->
+    B1 = case maps:get(<<"plex_token">>, B, undefined) of T when T =:= <<>>; T =:= null, Id =/= undefined -> maps:remove(<<"plex_token">>, B); _ -> B end,
+    case maps:get(<<"plex_mode">>, B1, <<>>) of
+        M when M =:= <<"stream">>; M =:= <<"path">> ->
+            P = maps:get(<<"path">>, B1, <<>>),
+            B1#{<<"path">> => case P of X when is_binary(X), X =/= <<>> -> X; _ -> <<"plex">> end};
+        null -> B1#{<<"plex_mode">> => <<>>};
+        _ -> B1
+    end.
 
 kind(<<"series">>) -> <<"series">>;
 kind(_) -> <<"movie">>.

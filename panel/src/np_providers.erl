@@ -9,6 +9,7 @@ row(Id) -> np_db:row("SELECT p.*, coalesce(x.url, '') AS proxy_url FROM provider
 
 base(#{<<"url">> := U}) -> string:trim(U, trailing, "/").
 
+api(#{<<"kind">> := <<"flussonic">>} = P, Params) -> np_fluss:api(P, Params);
 api(P, Params) ->
     Q = uri_string:compose_query([{<<"username">>, maps:get(<<"username">>, P)}, {<<"password">>, maps:get(<<"password">>, P)} | Params]),
     Url = <<(base(P))/binary, "/player_api.php?", (iolist_to_binary(Q))/binary>>,
@@ -62,7 +63,7 @@ items(Id, Kind, Cat) ->
     Have = sets:from_list([R || #{<<"provider_ref">> := R} <- np_db:rows(["SELECT provider_ref FROM ", table(Kind), " WHERE provider_id = $1"], [Id])], [{version, 2}]),
     [#{<<"id">> => Ref, <<"name">> => maps:get(<<"name">>, R, <<>>), <<"icon">> => icon(R), <<"category_id">> => np_util:bin(maps:get(<<"category_id">>, R, <<>>)),
        <<"epg_channel_id">> => nb(maps:get(<<"epg_channel_id">>, R, <<>>)), <<"container">> => nb(maps:get(<<"container_extension">>, R, <<>>)),
-       <<"imported">> => sets:is_element(Ref, Have)}
+       <<"imported">> => sets:is_element(Ref, Have), <<"alive">> => maps:get(<<"alive">>, R, null)}
      || R <- Rs, Ref <- [np_util:bin(maps:get(Key, R, <<>>))]].
 
 nb(null) -> <<>>;
@@ -110,13 +111,16 @@ local_cat(Kind, Name) ->
 
 auth(P) -> <<(maps:get(<<"username">>, P))/binary, "/", (maps:get(<<"password">>, P))/binary, "/">>.
 
+live_url(#{<<"kind">> := <<"flussonic">>} = P, Ref) -> np_fluss:live_url(P, Ref);
 live_url(P, Ref) -> <<(base(P))/binary, "/live/", (auth(P))/binary, Ref/binary, ".", (maps:get(<<"output">>, P))/binary>>.
 
 %% Live streams > Sources: a provider channel added to a channel as one more source (a backup): its link
 live_link(B) ->
     Ref = np_util:bin(maps:get(<<"ref">>, B, <<>>)),
-    re:run(Ref, "^[0-9]+$") =/= nomatch orelse throw(<<"Choose a provider channel">>),
     P = case row(np_util:int(maps:get(<<"provider_id">>, B, 0), 0)) of undefined -> throw(<<"Provider not found">>); P0 -> P0 end,
+    %% an Xtream channel number, or a Flussonic stream name ("sport/ch1")
+    Re = case maps:get(<<"kind">>, P, <<"xtream">>) of <<"flussonic">> -> "^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$"; _ -> "^[0-9]+$" end,
+    re:run(Ref, Re) =/= nomatch orelse throw(<<"Choose a provider channel">>),
     #{<<"source">> => live_url(P, Ref), <<"provider_id">> => maps:get(<<"id">>, P), <<"provider_name">> => maps:get(<<"name">>, P), <<"ref">> => Ref}.
 
 insert(<<"live">>, P, R, Cat, Opts) ->

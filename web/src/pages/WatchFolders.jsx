@@ -6,6 +6,7 @@ import { Card, Go, IconBtn, PageHead, Tabs } from "../ui";
 import { GenreMap } from "./GenreMap";
 import { WatchLogs } from "./WatchLogs";
 import { NAMES } from "./VodAudio";
+import { PlexLibrary } from "./PlexLibrary";
 
 const KINDS = [{ value: "movie", label: "Movies" }, { value: "series", label: "Series" }];
 const LANGS = [["fr-CA", "Français (Canada)"], ["fr-FR", "Français (France)"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["es-ES", "Español (España)"],
@@ -15,6 +16,8 @@ const LANGS = [["fr-CA", "Français (Canada)"], ["fr-FR", "Français (France)"],
 const AUDIO = Object.entries(NAMES).map(([value, label]) => ({ value, label }));
 const TABS = [["details", "Details"], ["categories", "Categories"], ["bouquets", "Bouquets"], ["tmdb", "TMDB"], ["files", "Files"]];
 const EXTS = ["mp4", "mkv", "avi", "mpg", "flv", "3gp", "m4v", "wmv", "mov", "ts", "webm"].map((v) => ({ value: v, label: v }));
+const SOURCES = [{ value: "", label: "Folder on the server" }, { value: "stream", label: "Plex library, played through Plex" }, { value: "path", label: "Plex library, files on this server" }];
+const plex = (f) => f.plex_mode === "stream" || f.plex_mode === "path";
 const PAGE_TABS = [["folders", "Folders", FolderOpen], ["results", "Results", ListChecks]];
 const serverOpts = (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.role === "main" ? `${s.name} (main)` : s.name }));
 const catOpts = (l, v) => (l.categories || []).filter((c) => c.kind === (v.kind || "movie")).map((c) => ({ value: c.id, label: c.name }));
@@ -41,16 +44,25 @@ function Folders() {
   return (
     <ResourcePage compact lookups={lk} testid="watch-folders-list" title="Folders" sub="Scanned on their server; each file's format is read from the file itself, never from its name"
       endpoint="/admin/watch_folders" createLabel="Add watch folder" formTabs={TABS} modalWide
-      defaults={{ kind: "movie", server_id: 1, use_tmdb: true, scan_minutes: 60, enabled: true, bouquet_ids: [], fb_bouquet_ids: [], language: "", audio_lang: "", audio_split: true,
+      defaults={{ plex_mode: "", kind: "movie", server_id: 1, use_tmdb: true, scan_minutes: 60, enabled: true, bouquet_ids: [], fb_bouquet_ids: [], language: "", audio_lang: "", audio_split: true,
         extensions: [], check_files: true, delete_missing: false, ignore_no_match: false, fallback_title: true, duplicate_tmdb: false, auto_upgrade: true, auto_subtitles: true, once: false, tvdb_fallback: true }}
-      toForm={(r) => ({ ...r, genre_ready: r.genres_mapped > 0 || r.category_id || r.fb_category_id ? 1 : null })}
-      toBody={({ genre_ready, ...f }) => f}
+      toForm={(r) => ({ ...r, plex_token: "", genre_ready: r.genres_mapped > 0 || r.category_id || r.fb_category_id ? 1 : null })}
+      toBody={({ genre_ready, plex_has_token, ...f }) => (plex(f) ? f : { ...f, plex_mode: "" })}
       filters={[{ key: "kind", label: "All types", options: KINDS }]}
       fields={[
         { key: "name", label: "Name", required: true, tab: "details" },
-        { key: "kind", label: "Contains", type: "select", options: KINDS, placeholder: undefined, stringValue: true, hint: "Series: files named like Show S01E02 or in Show/Season 1/ folders", tab: "details" },
-        { key: "server_id", label: "Server", type: "select", optionsFrom: serverOpts, placeholder: undefined, hint: "The server where the files are stored. It also delivers them to viewers.", tab: "details" },
-        { key: "path", label: "Folder path", required: true, placeholder: "/home/media/movies", hint: "Absolute path on that server, scanned with sub-folders", tab: "details" },
+        { key: "plex_mode", label: "Source", type: "select", options: SOURCES, placeholder: undefined, stringValue: true, tab: "details",
+          hint: "Plex: its movies and shows are imported with their TMDB ids, seasons and episodes (like XC VM). Through Plex: the server reads each file from Plex, the Plex token is never shown to players. Files on this server: Plex runs on the same disk, the file is played directly (fastest, audio languages split)." },
+        { key: "plex_url", label: "Plex address", required: true, placeholder: "http://192.168.1.10:32400", show: plex, tab: "details" },
+        { key: "plex_token", label: "Plex token", type: "password", show: plex, tab: "details",
+          placeholder: "Saved, type a new one to change it", hint: "Plex Web › a movie › Get Info › View XML: X-Plex-Token in the address; or get it with your Plex account below" },
+        { key: "plex_section", label: "Library", required: true, type: "custom", show: plex, tab: "details", render: (v, set) => <PlexLibrary form={v} set={set} /> },
+        { key: "kind", label: "Contains", type: "select", options: KINDS, placeholder: undefined, stringValue: true, show: (f) => !plex(f), hint: "Series: files named like Show S01E02 or in Show/Season 1/ folders", tab: "details" },
+        { key: "server_id", label: "Server", type: "select", optionsFrom: serverOpts, placeholder: undefined, tab: "details",
+          hint: "The server where the files are stored (Plex through Plex: the server that reads them from Plex). It also delivers them to viewers." },
+        { key: "path", label: "Folder path", required: true, placeholder: "/home/media/movies", show: (f) => !plex(f), hint: "Absolute path on that server, scanned with sub-folders", tab: "details" },
+        { key: "plex_from", label: "Plex folder", placeholder: "/data/media/movies", show: (f) => f.plex_mode === "path", tab: "details", hint: "The library's folder as Plex sees it (empty: the same path)" },
+        { key: "plex_to", label: "Same folder on this server", placeholder: "/mnt/media/movies", show: (f) => f.plex_mode === "path", tab: "details", hint: "Where that folder is on the NexPanel server (a Docker Plex often has other paths)" },
         { key: "scan_minutes", label: "Scan every (minutes)", type: "number", tab: "details" },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Scan automatically", tab: "details" },
         { key: "once", label: "Import once", type: "toggle", toggleLabel: "Import this folder now, then stop watching it", hint: "Scanned within a minute, then switched off (turn Enabled back on to watch it again)", tab: "details" },
@@ -78,7 +90,7 @@ function Folders() {
       columns={[
         { key: "name", label: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
         { key: "server_name", label: "Server", render: (r) => <Go to="/servers" testid={`wf-server-${r.id}`} className="font-mono text-[11px] text-slate-400">{r.server_name}</Go> },
-        { key: "path", label: "Path", className: "max-w-[260px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-300" title={r.path}>{r.path}</span> },
+        { key: "path", label: "Path", className: "max-w-[260px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-300" title={r.path} data-testid={`wf-path-${r.id}`}>{plex(r) ? `Plex · ${r.plex_url} · library ${r.plex_section}` : r.path}</span> },
         { key: "kind", label: "Type", render: (r) => <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">{r.kind}</span> },
         { key: "category_id", label: "Categories", className: "max-w-[220px] truncate", render: (r) => <span className="text-[11px] text-slate-300" title={placement(r)} data-testid={`wf-categories-${r.id}`}>{placement(r)}</span> },
         { key: "language", label: "Language", render: (r) => <span className="font-mono text-[11px] text-slate-400" data-testid={`wf-language-${r.id}`}>{r.language || "panel"}{r.audio_lang ? ` · audio ${r.audio_lang}` : ""}</span> },

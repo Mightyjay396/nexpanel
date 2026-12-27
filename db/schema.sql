@@ -1875,3 +1875,53 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS categories_renamed ON categories;
 CREATE TRIGGER categories_renamed BEFORE UPDATE OF name ON categories FOR EACH ROW EXECUTE FUNCTION np_cat_renamed();
+
+-- v1.6.36: a movie is never in a series category, nor a show in a movie category, whatever adds it (watch folder, provider
+-- import, API, edit): a category of the other kind becomes the same-named one of its kind, else it is dropped
+CREATE OR REPLACE FUNCTION np_title_kind() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE k text := CASE TG_TABLE_NAME WHEN 'movies' THEN 'movie' ELSE 'series' END;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM categories c WHERE c.id = ANY(NEW.category_id || NEW.category_ids) AND c.kind <> k) THEN RETURN NEW; END IF;
+  NEW.category_id := (SELECT c.id FROM categories c WHERE c.id = np_audio_kindcat(NEW.category_id, k) AND c.kind = k);
+  NEW.category_ids := ARRAY(SELECT c.id FROM unnest(NEW.category_ids) WITH ORDINALITY u(x, o) JOIN categories c ON c.id = np_audio_kindcat(u.x, k) AND c.kind = k ORDER BY u.o);
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS movies_kind ON movies;
+CREATE TRIGGER movies_kind BEFORE INSERT OR UPDATE OF category_id, category_ids ON movies FOR EACH ROW EXECUTE FUNCTION np_title_kind();
+DROP TRIGGER IF EXISTS series_kind ON series;
+CREATE TRIGGER series_kind BEFORE INSERT OR UPDATE OF category_id, category_ids ON series FOR EACH ROW EXECUTE FUNCTION np_title_kind();
+-- titles already in a category of the other kind (older panels, imports): moved like above
+UPDATE movies m SET category_id = m.category_id WHERE EXISTS (SELECT 1 FROM categories c WHERE c.id = ANY(m.category_id || m.category_ids) AND c.kind <> 'movie');
+UPDATE series s SET category_id = s.category_id WHERE EXISTS (SELECT 1 FROM categories c WHERE c.id = ANY(s.category_id || s.category_ids) AND c.kind <> 'series');
+-- a category with movies, shows or channels (or language versions) keeps its type: move them first
+CREATE OR REPLACE FUNCTION np_cat_kind() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.kind IS DISTINCT FROM OLD.kind AND (OLD.audio_of IS NOT NULL OR EXISTS (SELECT 1 FROM categories v WHERE v.audio_of = OLD.id)
+       OR EXISTS (SELECT 1 FROM movies WHERE OLD.id = ANY(category_id || category_ids)) OR EXISTS (SELECT 1 FROM series WHERE OLD.id = ANY(category_id || category_ids))
+       OR EXISTS (SELECT 1 FROM streams WHERE OLD.id = ANY(category_id || category_ids))) THEN
+    RAISE EXCEPTION 'category_kind_in_use';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS categories_kind ON categories;
+CREATE TRIGGER categories_kind BEFORE UPDATE OF kind ON categories FOR EACH ROW EXECUTE FUNCTION np_cat_kind();
+-- v1.6.36: two-step login (authenticator app) for admins, turned on by each admin
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret text;
+-- v1.6.36: Plex libraries as watch folders (plex_mode '' = a folder of the server; 'stream' = the engine reads the file
+-- from Plex, its token in a header to Plex only; 'path' = the file itself on the server, Plex path plex_from -> plex_to)
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS plex_mode text NOT NULL DEFAULT '';
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS plex_url text NOT NULL DEFAULT '';
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS plex_token text NOT NULL DEFAULT '';
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS plex_section text NOT NULL DEFAULT '';
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS plex_from text NOT NULL DEFAULT '';
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS plex_to text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS plex_parts (
+  source    text PRIMARY KEY,
+  folder_id bigint NOT NULL REFERENCES watch_folders(id) ON DELETE CASCADE,
+  part      text NOT NULL
+);
+-- v1.6.36: Flussonic Media Server providers (its streams imported as channels, read with its API)
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'xtream';
+DO $$ BEGIN
+  ALTER TABLE providers ADD CONSTRAINT providers_kind_check CHECK (kind IN ('xtream', 'flussonic'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;

@@ -240,6 +240,13 @@ recheck(Sid, Id) ->
         _ -> {error, 404, <<"Unknown domain">>}
     end.
 
+private(Ip) ->
+    case inet:parse_address(binary_to_list(Ip)) of
+        {ok, {A, B, _, _}} -> A =:= 10 orelse A =:= 127 orelse A =:= 0 orelse (A =:= 172 andalso B >= 16 andalso B =< 31) orelse
+                                  (A =:= 192 andalso B =:= 168) orelse (A =:= 169 andalso B =:= 254) orelse (A =:= 100 andalso B >= 64 andalso B =< 127);
+        _ -> true
+    end.
+
 resolve(H) -> case inet:getaddrs(binary_to_list(H), inet) of {ok, L} -> [list_to_binary(inet:ntoa(I)) || I <- L]; _ -> [] end.
 
 %% indicative only, the domain is kept whatever the answer: does it reach this panel at the address of the links?
@@ -249,7 +256,8 @@ check(A) ->
     Ips = resolve(H),
     Ours = [Ip || #{<<"ip">> := Ip} <- np_db:rows("SELECT ip FROM servers", [])],
     Points = lists:any(fun(I) -> lists:member(I, Ours) end, Ips),
-    Via = case Ips =/= [] andalso np_util:safe_url(Base) =:= ok of true -> probe(Base); false -> none end,
+    %% never a request to a private / local address (resellers check their own domains): only public ones are probed
+    Via = case Ips =/= [] andalso not lists:any(fun private/1, Ips) andalso np_util:safe_url(Base) =:= ok of true -> probe(Base); false -> none end,
     {St, Dt} = case {Via, Points} of
         {cloudflare, _} -> {<<"cloudflare">>, ["Reaches this server through Cloudflare at ", Base]};
         {proxy, true} -> {<<"direct">>, ["Points to this server and answers at ", Base]};
@@ -298,8 +306,17 @@ probe(Base) ->
     Code = binary:encode_hex(crypto:strong_rand_bytes(12)),
     np_cache:lput({ssl_probe, Code}, erlang:monotonic_time(second) + 60),
     Url = binary_to_list(iolist_to_binary([Base, "/api/ssl_probe/", Code])),
-    R = (catch httpc:request(get, {Url, [{"user-agent", "NexPanel-domain-check"}]},
-                             [{timeout, 10000}, {connect_timeout, 6000}, {autoredirect, true} | ssl_opts()], [{body_format, binary}])),
+    Get = fun(U) -> catch httpc:request(get, {U, [{"user-agent", "NexPanel-domain-check"}]},
+                                         [{timeout, 10000}, {connect_timeout, 6000}, {autoredirect, false} | ssl_opts()], [{body_format, binary}]) end,
+    %% one redirect, only to the https address of the same host (http -> https at a proxy)
+    R = case Get(Url) of
+            {ok, {{_, C, _}, H0, _}} = R0 when C >= 301, C =< 308 ->
+                case {Url, proplists:get_value("location", H0)} of
+                    {"http://" ++ Rest, "https://" ++ Rest} -> Get("https://" ++ Rest);
+                    _ -> R0
+                end;
+            R0 -> R0
+        end,
     np_cache:ldel({ssl_probe, Code}),
     case R of
         {ok, {{_, 200, _}, Hs, Body}} when Body =:= <<"np-", Code/binary>> ->

@@ -22,7 +22,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
-	"net/http/pprof"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -129,8 +128,6 @@ func main() {
 	ctrl.HandleFunc("/sec_probe", localOnly(handleSecProbe))
 	ctrl.HandleFunc("/ssh_bans", localOnly(handleSSHBans))
 	ctrl.HandleFunc("/ssh_report", localOnly(handleSSHReport))
-	ctrl.HandleFunc("/debug/pprof/", localOnly(pprof.Index))
-	ctrl.HandleFunc("/debug/pprof/profile", localOnly(pprof.Profile))
 	ctrl.HandleFunc("/reload_settings", localOnly(func(w http.ResponseWriter, r *http.Request) { loadSettings(); w.Write([]byte(`{"ok":true}`)) }))
 	ctrl.HandleFunc("/set_internal_key", loopbackOnly(func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
@@ -232,7 +229,11 @@ func envInt(k string, d int) int {
 }
 
 // keyOK compares the internal key in constant time
-func keyOK(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(curKey())) == 1 }
+// (no key yet: nothing is accepted, an empty X-Np-Key never matches)
+func keyOK(v string) bool {
+	k := curKey()
+	return k != "" && v != "" && subtle.ConstantTimeCompare([]byte(v), []byte(k)) == 1
+}
 
 // loopbackOnly gates an endpoint by source address (the ctrl socket binds 127.0.0.1). Used by /set_internal_key,
 // which cannot be key-gated: it is what bootstraps the key, so it must work before the engine has one.

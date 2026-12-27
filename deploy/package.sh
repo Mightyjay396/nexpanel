@@ -57,7 +57,7 @@ cp -a ministra "$S/ministra"
 
 install -m 755 "$VALKEY_BIN" "$S/bin/valkey-server"
 cp db/schema.sql "$S/db/"
-cp deploy/np-cert.sh deploy/np-modpkg.sh deploy/importdb.sh deploy/nexpanel-update.sh deploy/nexpanel-action.sh deploy/ministra_profile.json deploy/ministra_lang.json "$S/deploy/"
+cp deploy/np-cert.sh deploy/np-modpkg.sh deploy/importdb.sh deploy/nexpanel-update.sh deploy/nexpanel-reset-admin.sh deploy/nexpanel-action.sh deploy/ministra_profile.json deploy/ministra_lang.json "$S/deploy/"
 chmod 755 "$S/deploy/"*.sh
 echo "$V" > "$S/VERSION"
 # licence and attribution terms, with the licences of the third-party code compiled into the engine

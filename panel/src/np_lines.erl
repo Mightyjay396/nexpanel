@@ -276,7 +276,7 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
         C when Type =:= <<"live">> -> route(L, C, Type, Id, Ip, Ua, Fmt);
         #{<<"tv_archive">> := false} when Type =:= <<"timeshift">> -> deny(404, <<"timeshift is not enabled for this channel">>);
         C when Type =:= <<"timeshift">> -> archive_route(L, C, Id, Ip, Ua, Fmt);
-        C -> vod_route(L, C, Type, Id, Ip, Ua, Fmt)
+        C -> vod_route(L, np_plex:resolve(C), Type, Id, Ip, Ua, Fmt)
     end.
 
 %% files from watch folders are delivered by the server that holds them

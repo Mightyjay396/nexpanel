@@ -55,7 +55,7 @@ function ImportModal({ provider, onClose }) {
       footer={<><Button onClick={onClose} data-testid="import-close-btn">Close</Button>
         <Button variant="primary" icon={DownloadCloud} disabled={!sel.size} loading={busy === "import"} onClick={run} data-testid="import-run-btn">Import {sel.size || ""} selected</Button></>}>
       <div className="space-y-3">
-        <Tabs testid="import-kind" value={kind} onChange={setKind} tabs={KIND_TABS} />
+        <Tabs testid="import-kind" value={kind} onChange={setKind} tabs={provider?.kind === "flussonic" ? KIND_TABS.slice(0, 1) : KIND_TABS} />
         <div className="grid md:grid-cols-[220px_1fr] gap-3">
           <div className="rounded-md border border-white/10 max-h-[150px] md:max-h-[360px] overflow-y-auto" data-testid="import-categories">
             {busy === "cats" && <div className="p-3 text-[11px] text-slate-500">Loading categories…</div>}
@@ -79,6 +79,8 @@ function ImportModal({ provider, onClose }) {
                   <input type="checkbox" disabled={i.imported} checked={sel.has(i.id)} onChange={() => toggle(i.id)} className="accent-blue-500" />
                   {i.icon ? <img src={i.icon} alt="" className="w-5 h-5 object-contain" onError={(e) => (e.target.style.display = "none")} /> : <span className="w-5" />}
                   <span className="truncate flex-1">{i.name}</span>
+                  {i.alive === true && <span className="text-[10px] text-emerald-300" data-testid={`import-alive-${i.id}`}>online</span>}
+                  {i.alive === false && <span className="text-[10px] text-rose-300" data-testid={`import-alive-${i.id}`}>offline</span>}
                   {i.imported && <span className="text-[10px] text-emerald-300">imported</span>}
                 </label>
               ))}
@@ -107,11 +109,13 @@ export default function Providers() {
   };
   return (
     <>
-      <ResourcePage testid="providers-page" title="Providers" sub="Xtream accounts of your source providers: check the account, browse and import channels, movies and series"
-        endpoint="/admin/providers" createLabel="Add provider" defaults={{ output: "ts", enabled: true }}
+      <ResourcePage testid="providers-page" title="Providers" sub="Xtream accounts of your source providers and Flussonic servers: check them, browse and import channels, movies and series"
+        endpoint="/admin/providers" createLabel="Add provider" defaults={{ kind: "xtream", output: "ts", enabled: true }}
         fields={[
           { key: "name", label: "Name", required: true },
-          { key: "url", label: "Server URL", required: true, placeholder: "http://provider.example:8080" },
+          { key: "kind", label: "Type", type: "select", stringValue: true, placeholder: undefined, options: [{ value: "xtream", label: "Xtream provider" }, { value: "flussonic", label: "Flussonic Media Server" }],
+            hint: "Flussonic: its streams are listed with its API (an API user of the Flussonic server) and imported as channels playing them directly, in HLS or MPEG-TS; online / offline shown in Import, renamed streams follow" },
+          { key: "url", label: "Server URL", required: true, placeholder: "http://provider.example:8080 · Flussonic: http://flussonic.example:80" },
           { key: "username", label: "Username", required: true },
           { key: "password", label: "Password", type: "password", required: true, show: (v) => !v.id },
           { key: "password", label: "New password", type: "password", placeholder: "Leave empty to keep the current one", show: (v) => !!v.id },
@@ -123,7 +127,7 @@ export default function Providers() {
         ]}
         columns={[
           { key: "name", label: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
-          { key: "url", label: "Server", className: "max-w-[220px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400">{r.url}</span> },
+          { key: "url", label: "Server", className: "max-w-[220px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400">{r.kind === "flussonic" && <span className="mr-1.5 px-1 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px]" data-testid={`prov-flussonic-${r.id}`}>Flussonic</span>}{r.url}</span> },
           { key: "status", label: "Account", render: (r) => { const [v, l] = provStatus(r); return <span title={r.status}><Status value={v} label={l} testid={`provider-status-${r.id}`} /></span>; } },
           { key: "cons", label: "Connections", sortKey: "active_cons", render: (r) => <span className="font-mono" data-testid={`provider-cons-${r.id}`}>{r.active_cons ?? "—"}<span className="text-slate-600">/{r.max_connections ?? "—"}</span></span> },
           { key: "expires_at", label: "Expires", render: (r) => <span className="font-mono text-slate-400">{r.expires_at ? fmt.date(r.expires_at) : "—"}</span> },

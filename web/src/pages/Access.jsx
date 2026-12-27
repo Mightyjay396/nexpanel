@@ -6,6 +6,7 @@ import { CopyBtn, Input, PageHead, Status, Toggle, cx } from "../ui";
 import { ADMIN_PAGES, RESELLER_PERMS, can } from "../perms";
 import { AccountTabs } from "./RenewalCard";
 import { PasswordCard } from "./Settings";
+import { TwoStepCard, TwoStepReset } from "./TwoStep";
 import { CodeInput, CodeSwitch, genCode } from "./codes";
 
 const clean = (keys) => (f) => { const b = { ...f }; keys.forEach((k) => delete b[k]); if (b.password === "") delete b.password; return b; };
@@ -105,8 +106,10 @@ export function Admins() {
         { key: "username", label: "Username", render: (r) => <span className="font-mono text-blue-300">{r.username}{r.id === user.id && <span className="ml-1.5 text-[10px] text-slate-500">(you)</span>}</span> },
         { key: "group_name", label: "Group", render: (r) => <span data-testid={`admin-group-${r.id}`}>{r.group_name}</span> },
         { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
+        { key: "two_step", label: "Two-step login", render: (r) => <span data-testid={`admin-2fa-${r.id}`} className={r.two_step ? "text-emerald-300" : "text-slate-500"}>{r.two_step ? "On" : "Off"}</span> },
         { key: "last_login", label: "Last login", render: (r) => <span className="font-mono text-slate-500">{r.last_login ? new Date(r.last_login).toLocaleString() : "—"}</span> },
       ]}
+      rowActions={can(user, "*") ? (r, ctx) => r.two_step && r.id !== user.id && <TwoStepReset r={r} done={ctx} /> : undefined}
     />
   );
 }
@@ -158,7 +161,7 @@ export function MyAccount() {
   return (
     <div className="space-y-4 rise" data-testid="my-account-page">
       <PageHead title="My Account" sub={`Signed in as ${user.username} · ${user.group_name || user.role}`} />
-      {can(user, "cards") ? <AccountTabs base="/admin/cards/renewal/mine" mine><PasswordCard /></AccountTabs> : <PasswordCard />}
+      {can(user, "cards") ? <AccountTabs base="/admin/cards/renewal/mine" mine><PasswordCard /><TwoStepCard /></AccountTabs> : <><PasswordCard /><TwoStepCard /></>}
     </div>
   );
 }

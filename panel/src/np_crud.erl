@@ -73,15 +73,15 @@ spec(<<"lines">>) ->
                "(SELECT name FROM packages WHERE id = t.package_id) AS package_name"};
 spec(<<"resellers">>) ->
     #{t => "users", cols => [username, group_id, parent_id, enabled, email, notes, dns, package_prices, can_set_forced_country], search => [id, username, email, notes, dns], filters => [enabled, group_id, parent_id],
-      order => "t.id DESC", scope => [{"t.role = 'reseller'", none}], hide => [<<"password_hash">>, <<"api_key">>],
+      order => "t.id DESC", scope => [{"t.role = 'reseller'", none}], hide => [<<"password_hash">>, <<"api_key">>, <<"totp_secret">>],
       extra => ", (SELECT count(*) FROM lines WHERE owner_id = t.id) AS line_count, "
                "(SELECT count(*) FROM lines WHERE owner_id = t.id AND enabled AND (expires_at IS NULL OR expires_at > now())) AS active_lines, "
                "(SELECT name FROM member_groups WHERE id = t.group_id) AS group_name, (SELECT username FROM users p WHERE p.id = t.parent_id) AS parent_name, "
                "(SELECT count(*) FROM users c WHERE c.parent_id = t.id) AS sub_count"};
 spec(<<"admins">>) ->
     #{t => "users", cols => [username, group_id, enabled, email, notes], search => [id, username, email, notes], filters => [enabled, group_id],
-      order => "t.id", scope => [{"t.role = 'admin'", none}], hide => [<<"password_hash">>, <<"api_key">>],
-      extra => ", (SELECT name FROM member_groups WHERE id = t.group_id) AS group_name"};
+      order => "t.id", scope => [{"t.role = 'admin'", none}], hide => [<<"password_hash">>, <<"api_key">>, <<"totp_secret">>],
+      extra => ", (SELECT name FROM member_groups WHERE id = t.group_id) AS group_name, (t.totp_secret IS NOT NULL) AS two_step"};
 spec(<<"groups">>) ->
     #{t => "member_groups", cols => [name, is_admin, permissions, package_ids, subgroup_ids, trials_allowed, trials_period, min_trial_credits,
                                     subreseller_price, min_username_length, min_password_length, notice],
@@ -106,16 +106,16 @@ spec(<<"proxy_regions">>) ->
 spec(<<"proxy_relays">>) ->
     #{t => "proxy_relays", cols => [name, url, kind, check_msg, enabled, notes], search => [id, name, url, notes], filters => [kind, enabled], order => "t.id", extra => ""};
 spec(<<"providers">>) ->
-    #{t => "providers", hide => [<<"password_hash">>, <<"password">>], cols => [name, url, username, password, proxy_id, user_agent, output, enabled, notes], search => [name, url, username],
+    #{t => "providers", hide => [<<"password_hash">>, <<"password">>], cols => [name, kind, url, username, password, proxy_id, user_agent, output, enabled, notes], search => [name, url, username],
       filters => [enabled], order => "t.id",
       extra => ", (SELECT count(*) FROM streams WHERE provider_id = t.id) AS live_count, (SELECT count(*) FROM movies WHERE provider_id = t.id) AS movie_count, "
                "(SELECT count(*) FROM series WHERE provider_id = t.id) AS series_count, (SELECT name FROM source_proxies WHERE id = t.proxy_id) AS proxy_name"};
 spec(<<"watch_folders">>) ->
     #{t => "watch_folders", cols => [name, server_id, path, kind, category_id, fb_category_id, bouquet_ids, fb_bouquet_ids, language, use_tmdb, scan_minutes, enabled,
                                      extensions, check_files, delete_missing, ignore_no_match, fallback_title, duplicate_tmdb, auto_upgrade, auto_subtitles, once, tvdb_fallback, recursive,
-                                     audio_lang, audio_split],
-      search => [id, name, path], filters => [server_id, kind, enabled], order => "t.id",
-      extra => ", (SELECT name FROM servers WHERE id = t.server_id) AS server_name, (SELECT name FROM categories WHERE id = t.category_id) AS category_name, "
+                                     audio_lang, audio_split, plex_mode, plex_url, plex_token, plex_section, plex_from, plex_to],
+      search => [id, name, path], filters => [server_id, kind, enabled], order => "t.id", hide => [<<"plex_token">>],
+      extra => ", (SELECT name FROM servers WHERE id = t.server_id) AS server_name, (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (t.plex_token <> '') AS plex_has_token, "
                "(SELECT name FROM categories WHERE id = t.fb_category_id) AS fb_category_name, "
                "(SELECT count(*) FROM genre_map WHERE kind = t.kind AND category_id IS NOT NULL) AS genres_mapped, "
                "(CASE t.kind WHEN 'movie' THEN (SELECT count(*) FROM movies WHERE watch_folder_id = t.id) ELSE (SELECT count(*) FROM episodes WHERE watch_folder_id = t.id) END) AS item_count, "

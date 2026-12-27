@@ -32,15 +32,18 @@ login(Req, Body) ->
     Ip = np_util:ip(Req),
     RlKey = <<"np:rl:login:", Ip/binary>>,
     Lim = np_util:si(<<"login_flood">>, 10),
-    case Lim > 0 andalso np_util:int(np_kv:q(["GET", RlKey])) >= Lim of
+    %% the same account tried from many IPs: locked 15 minutes after 3x the attempts allowed to one IP
+    AcKey = <<"np:rl:acct:", (binary:encode_hex(crypto:hash(sha256, string:lowercase(np_util:bin(maps:get(<<"username">>, Body, <<>>)))), lowercase))/binary>>,
+    case Lim > 0 andalso (np_util:int(np_kv:q(["GET", RlKey])) >= Lim orelse np_util:int(np_kv:q(["GET", AcKey])) >= 3 * Lim) of
         true ->
             np_security:note(Ip, <<"login_flood">>, <<"blocked">>, #{detail => <<"too many wrong panel passwords, login refused for 15 minutes">>, path => <<"/api/auth/login">>}),
             np_util:err(Req, 429, <<"Too many attempts, try again in 15 minutes">>);
         false ->
+            put(np_login_acct, AcKey),
             U = maps:get(<<"username">>, Body, <<>>),
             P = maps:get(<<"password">>, Body, <<>>),
             Code = np_access:find(maps:get(<<"access_code">>, Body, null)),
-            Row = np_db:row("SELECT id, username, password_hash, role, credits::float8 AS credits, max_trials_per_day, enabled, group_id FROM users WHERE username = $1", [U]),
+            Row = np_db:row("SELECT id, username, password_hash, totp_secret, role, credits::float8 AS credits, max_trials_per_day, enabled, group_id FROM users WHERE username = $1", [U]),
             case Row =/= undefined andalso maps:get(<<"enabled">>, Row) andalso np_util:check_pw(P, maps:get(<<"password_hash">>, Row)) of
                 true ->
                     _ = np_util:legacy_pw(maps:get(<<"password_hash">>, Row)) andalso
@@ -52,15 +55,31 @@ login(Req, Body) ->
                         true ->
                             CodeId = case Code of undefined -> null; #{<<"id">> := Ci} -> Ci end,
                             case maps:get(<<"role">>, Row) of
-                                <<"admin">> -> admin_login(Req, Row, Ip, RlKey, CodeId);
+                                <<"admin">> -> second_step(Req, Body, Row, Ip, RlKey, fun() -> admin_login(Req, Row, Ip, RlKey, CodeId) end);
                                 _ -> reseller_login(Req, Row, Ip, RlKey, CodeId)
                             end
                     end;
                 false ->
-                    np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900]]),
+                    np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900], ["INCR", AcKey], ["EXPIRE", AcKey, 900]]),
                     np_security:note(Ip, <<"login_failed">>, <<"logged">>, #{detail => login_txt(Row, U), path => <<"/api/auth/login">>}),
                     np_util:err(Req, 401, <<"Invalid username or password">>)
             end
+    end.
+
+%% an admin with two-step login on: the 6-digit code of their authenticator app after the password
+second_step(_Req, _Body, #{<<"totp_secret">> := null}, _Ip, _RlKey, Go) -> Go();
+second_step(Req, Body, #{<<"id">> := Id, <<"totp_secret">> := S, <<"username">> := U}, Ip, RlKey, Go) ->
+    case maps:get(<<"otp">>, Body, null) of
+        C when is_binary(C), C =/= <<>> ->
+            case np_totp:valid(Id, S, C) of
+                true -> Go();
+                false ->
+                    AcKey = get(np_login_acct),
+                    np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900], ["INCR", AcKey], ["EXPIRE", AcKey, 900]]),
+                    np_security:note(Ip, <<"login_failed">>, <<"logged">>, #{detail => <<"wrong two-step code for ", U/binary>>, path => <<"/api/auth/login">>}),
+                    np_util:reply(Req, 401, np_util:enc(#{<<"error">> => <<"Wrong code: type the code your app shows now">>, <<"otp_required">> => true}))
+            end;
+        _ -> np_util:reply(Req, 401, np_util:enc(#{<<"error">> => <<"Enter the 6-digit code of your authenticator app">>, <<"otp_required">> => true}))
     end.
 
 admin_login(Req, Row, Ip, RlKey, CodeId) ->
@@ -79,8 +98,9 @@ reseller_login(Req, Row, Ip, RlKey, CodeId) ->
 
 session(Req, Row, Ip, RlKey, CodeId) ->
     np_kv:q(["DEL", RlKey]),
+    _ = is_binary(get(np_login_acct)) andalso np_kv:q(["DEL", get(np_login_acct)]) =/= x,
     Tok = np_util:rand_str(40),
-    User = maps:without([<<"password_hash">>, <<"enabled">>], Row),
+    User = maps:without([<<"password_hash">>, <<"totp_secret">>, <<"enabled">>], Row),
     np_kv:q(["SET", skey(Tok), np_util:enc(User#{<<"code_id">> => CodeId, <<"ip">> => Ip}), "EX", ?TTL]),
     np_db:q("UPDATE users SET last_login = now() WHERE id = $1", [maps:get(<<"id">>, Row)]),
     np_log:act(User, Ip, <<"login">>, <<"user">>, maps:get(<<"id">>, Row), #{}),

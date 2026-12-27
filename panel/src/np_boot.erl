@@ -21,6 +21,8 @@ admin(C1) ->
         0 ->
             U = list_to_binary(np_util:env("NP_ADMIN_USER")),
             P = list_to_binary(np_util:env("NP_ADMIN_PASS")),
+            %% the first password is wiped from the settings file once someone signed in: never an admin without a password
+            byte_size(P) >= 8 orelse error(no_first_admin_password),
             np_db:q("INSERT INTO users(username, password_hash, role, group_id) VALUES ($1, $2, 'admin', 1)", [U, np_util:hash_pw(P)]),
             logger:info("admin account ~s created", [U]);
         _ -> ok

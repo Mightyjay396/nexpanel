@@ -1,5 +1,5 @@
 -module(np_xtream).
--export([player_api/1, m3u/1, xmltv/1, path/2, params/1, line/2, live_order/0, vname/1, by_year/2]).
+-export([player_api/1, m3u/1, xmltv/1, path/2, params/1, line/2, live_order/0, vname/1, by_year/3]).
 
 %% Xtream Codes compatible API (player_api.php, get.php, xmltv.php)
 
@@ -145,7 +145,7 @@ action(<<"get_live_streams">>, P, L, Req) ->
       [bq(L), cat(P)]);
 
 action(<<"get_vod_streams">>, P, L, Req) ->
-    Order = by_year("m.", case {np_util:sb(<<"vod_sort_newest">>), by_bouquet()} of {true, _} -> "m.id DESC"; {_, true} -> bq_order("movie_ids", "m"); _ -> "m.name, m.id" end),
+    Order = by_year(movie, "m.", case {np_util:sb(<<"vod_sort_newest">>), by_bouquet()} of {true, _} -> "m.id DESC"; {_, true} -> bq_order("movie_ids", "m"); _ -> "m.name, m.id" end),
     cj(Req, ["vod:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', ", vname(), ", 'title', name, 'year', coalesce(year::text, ''), 'stream_type', 'movie', 'stream_id', id, "
            "'stream_icon', np_img(poster), 'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
            "'added', extract(epoch FROM created_at)::bigint::text, "
@@ -183,7 +183,7 @@ action(<<"get_vod_info">>, P, L, Req) ->
 
 action(<<"get_series">>, P, L, Req) ->
     %% newest first like XC_VM: the series whose latest episode was added last first (a series getting an episode goes up)
-    Order = by_year("s.", case {np_util:sb(<<"vod_sort_newest">>), by_bouquet()} of
+    Order = by_year(series, "s.", case {np_util:sb(<<"vod_sort_newest">>), by_bouquet()} of
                               {true, _} -> "greatest(s.created_at, le.ep_at) DESC, s.id DESC";
                               {_, true} -> bq_order("series_ids", "s");
                               _ -> "s.name, s.id"
@@ -276,12 +276,16 @@ with_ep_subs(Req, P, Sid, B) ->
 
 vname() -> vname("").
 
-%% movies / series by year, newest first, then by title (setting), else the given order
-by_year(A, Else) ->
+%% movies / series by year, newest year first; inside a year the last added first (a series by its latest episode)
+by_year(Kind, A, Else) ->
     case np_util:sb(<<"vod_sort_year">>) of
-        true -> [A, "year DESC NULLS LAST, ", A, "name, ", A, "id"];
+        true -> [A, "year DESC NULLS LAST, ", newest(Kind, A), ", ", A, "id DESC"];
         false -> Else
     end.
+
+newest(movie, A) -> [A, "created_at DESC"];
+newest(series, A) ->
+    ["greatest(", A, "created_at, (SELECT max(e2.created_at) FROM episodes e2 WHERE e2.series_id = ", A, "id AND e2.enabled)) DESC"].
 
 %% a channel / movie / series (alias A) is listed once in each of its categories, like XUI (k.cat; the main one first):
 %% players such as XCIPTV file what they get by category_id alone, an extra category would stay empty
@@ -401,11 +405,11 @@ m3u_body(B, Ext, Plus, Base) ->
             Live = np_db:rows(["SELECT s.id, s.name, s.logo, s.epg_channel_id, coalesce(c.name, '') AS cat, CASE WHEN s.tv_archive THEN s.tv_archive_days ELSE 0 END AS arc FROM streams s ", live_cats(),
                               "WHERE s.enabled AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY ", live_order(), ", k.ord"], [B]),
             Mov = np_db:rows(["SELECT m.id, ", vname("m."), " AS name, m.poster AS logo, '' AS epg_channel_id, coalesce(c.name, '') AS cat, m.container FROM movies m LEFT JOIN categories c ON c.id = m.category_id "
-                             "WHERE m.enabled AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY c.sort NULLS LAST, c.name, ", by_year("m.", "m.name")], [B]),
+                             "WHERE m.enabled AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY c.sort NULLS LAST, c.name, ", by_year(movie, "m.", "m.name")], [B]),
             Eps = np_db:rows(["SELECT e.id, (", vname("se."), ") || ' S' || lpad(e.season::text, greatest(2, length(e.season::text)), '0') || 'E' || lpad(e.episode::text, greatest(2, length(e.episode::text)), '0') AS name, se.poster AS logo, "
                              "'' AS epg_channel_id, coalesce(c.name, '') AS cat, e.container FROM episodes e JOIN series se ON se.id = e.series_id "
                              "LEFT JOIN categories c ON c.id = se.category_id WHERE e.enabled AND se.enabled "
-                             "AND se.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY c.sort NULLS LAST, c.name, ", by_year("se.", "se.name"), ", e.season, e.episode"], [B]),
+                             "AND se.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY c.sort NULLS LAST, c.name, ", by_year(series, "se.", "se.name"), ", e.season, e.episode"], [B]),
             Auth = <<U/binary, "/", Pw/binary, "/">>,
             %% XC VM m3u_plus: timeshift="days" on channels with catch-up, no tvg-id on movies / episodes
             Item = fun(R, Url) ->

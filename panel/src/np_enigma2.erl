@@ -64,7 +64,7 @@ page(<<"get_vod_streams">>, P, L, Base, Auth) ->
     Rows = np_db:rows(["SELECT m.id, ", np_xtream:vname("m."), " AS name, m.poster, coalesce(m.category_id, 0) AS cat, m.container, "
                       "concat_ws(E'\\n', 'NAME: ' || m.name, 'YEAR: ' || m.year, 'RATING: ' || m.rating, 'DURATION: ' || m.duration_min || ' min', 'PLOT: ' || nullif(m.plot, '')) AS info "
                       "FROM movies m WHERE m.enabled AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2 = 0 OR m.category_id = $2) "
-                      "ORDER BY ", np_xtream:by_year("m.", "m.name")], [bq(L), Cat]),
+                      "ORDER BY ", np_xtream:by_year(movie, "m.", "m.name")], [bq(L), Cat]),
     xml(<<"VOD">>, [item(Name, Info, Img, C, <<"stream_url">>, iolist_to_binary([Base, "movie/", maps:get(<<"username">>, L), "/", maps:get(<<"password">>, L), "/",
                                                                                   integer_to_binary(Id), ".", Ext]))
                     || #{<<"id">> := Id, <<"name">> := Name, <<"poster">> := Img, <<"cat">> := C, <<"container">> := Ext, <<"info">> := Info} <- Rows]);
@@ -72,7 +72,7 @@ page(<<"get_series">>, P, L, Base, Auth) ->
     Cat = np_util:int(maps:get(<<"cat_id">>, P, maps:get(<<"scat_id">>, P, <<"0">>)), 0),
     Rows = np_db:rows(["SELECT s.id, ", np_xtream:vname("s."), " AS name, s.poster, s.plot, coalesce(s.category_id, 0) AS cat FROM series s WHERE s.enabled "
                       "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2 = 0 OR s.category_id = $2) ORDER BY ",
-                       np_xtream:by_year("s.", "s.name")], [bq(L), Cat]),
+                       np_xtream:by_year(series, "s.", "s.name")], [bq(L), Cat]),
     xml(<<"TV Series">>, [item(Name, Plot, Img, C, <<"playlist_url">>, link(Base, Auth, ["type=get_seasons&series_id=", integer_to_binary(Id)]))
                           || #{<<"id">> := Id, <<"name">> := Name, <<"poster">> := Img, <<"plot">> := Plot, <<"cat">> := C} <- Rows]);
 page(<<"get_seasons">>, P, L, Base, Auth) ->

@@ -338,7 +338,11 @@ func openItem(ctx context.Context, src string, c *Content) (demuxer, error) {
 	ext := strings.ToLower(filepath.Ext(strings.SplitN(src, "?", 2)[0]))
 	local := strings.HasPrefix(src, "/") || strings.HasPrefix(src, "file://")
 	if local {
-		f, err := os.Open(filepath.Clean(strings.TrimPrefix(src, "file://")))
+		path, ok := mediaFile(src)
+		if !ok {
+			return nil, errors.New("not a video file, or in a protected folder")
+		}
+		f, err := os.Open(path)
 		if err != nil {
 			return nil, errors.New("file not found on this server")
 		}

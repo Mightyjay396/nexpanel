@@ -46,7 +46,11 @@ func serveVOD(w http.ResponseWriter, r *http.Request, kind, user, pass, idext st
 		}
 	}
 	if strings.HasPrefix(src, "/") || strings.HasPrefix(src, "file://") {
-		path := filepath.Clean(strings.TrimPrefix(src, "file://"))
+		path, ok := mediaFile(src)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
 		f, err := os.Open(path)
 		if err != nil {
 			http.NotFound(w, r)

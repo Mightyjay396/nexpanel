@@ -29,6 +29,15 @@ handle(M, [<<"api">>, Area | Rest], Req) ->
                 {<<"auth">>, _, [<<"me">>]} ->
                     np_util:ok(Req, case U of #{<<"role">> := <<"reseller">>} -> U#{<<"public_url">> => np_reseller:own_base(U, Req)}; _ -> U end);
                 {<<"auth">>, _, [<<"password">>]} when M =:= <<"POST">> -> np_auth:change_pw(Req, U);
+                {<<"auth">>, <<"admin">>, [<<"2fa">>]} when M =:= <<"GET">> -> np_util:ok(Req, #{<<"enabled">> => np_totp:status(maps:get(<<"id">>, U))});
+                {<<"auth">>, <<"admin">>, [<<"2fa">>, <<"setup">>]} when M =:= <<"POST">> -> np_util:ok(Req, np_totp:setup(U));
+                {<<"auth">>, <<"admin">>, [<<"2fa">>, A]} when M =:= <<"POST">>, A =:= <<"enable">> orelse A =:= <<"disable">> ->
+                    {B, R} = np_util:body(Req),
+                    case np_totp:(binary_to_atom(A))(U, maps:get(<<"code">>, B, <<>>)) of
+                        ok -> np_log:act(U, np_util:ip(R), <<"two_step_", A/binary>>, <<"user">>, maps:get(<<"id">>, U), #{}),
+                              np_util:ok(R, #{<<"enabled">> => A =:= <<"enable">>});
+                        {error, E} -> np_util:err(R, 400, E)
+                    end;
                 {<<"admin">>, <<"admin">>, _} ->
                     case {np_auth:admin_ip_ok(Req), np_perm:admin_allowed(U, Rest)} of
                         {false, _} ->
@@ -69,6 +78,8 @@ db_error(Req, E) ->
               check_violation -> <<"A value is not allowed">>;
               biz -> Msg;
               raise_exception when Msg =:= <<"insufficient_credits">> -> <<"Not enough credits">>;
+              raise_exception when Msg =:= <<"category_kind_in_use">> ->
+                  <<"This category still has titles or language versions: move them to another category before changing its type">>;
               %% the database's own text (tables, columns, SQL) stays in the server log
               _ -> logger:warning("db error ~p: ~ts", [Code, np_util:bin(Msg)]), <<"The database refused this request">>
           end,

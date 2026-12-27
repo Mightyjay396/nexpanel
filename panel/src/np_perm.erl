@@ -79,6 +79,11 @@ need([<<"modules">>, <<"ui">>]) -> [<<"modules">>];
 need([<<"modules">>, _, <<"frame">>]) -> [<<"modules">>];
 need([<<"modules">>, _, <<"api">> | _]) -> [<<"modules">>];
 need([<<"modules">> | _]) -> [<<"*">>];
+need([<<"plex">> | _]) -> [<<"watch_folders">>];
+%% a backup holds every password and key, and a restore replaces the whole database: full admins only
+need([<<"backups">>, _, A]) when A =:= <<"download">>; A =:= <<"restore">> -> [<<"*">>];
+need([<<"backups">>, <<"upload">> | _]) -> [<<"*">>];
+need([<<"admins">>, _, <<"2fa_reset">>]) -> [<<"*">>];
 need([<<"transcode_logos">> | _]) -> [<<"streams">>];
 need([R | _]) -> [R];
 need(_) -> [].
