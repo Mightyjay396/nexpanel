@@ -130,6 +130,20 @@ function ScanChoices({ scan, t, put, toast }) {
   );
 }
 
+/* created channel: the audio language of every movie / episode it plays (the file's tracks in that language only) */
+const CREATED_AUDIO = [["fra:*:*", "French (FR)", "the French track of each file, its first track when it has none"], ["eng:*:*", "English (EN)", "the English track of each file, its first track when it has none"], ["", "Every track", "each file as it is: the client's player picks (often the first)"]];
+export function CreatedAudio({ v, set }) {
+  const t = v.tracks || {};
+  const cur = t.audio?.[0] || "";
+  return (
+    <Group icon={AudioLines} title="Audio language" testid="created-audio">
+      {CREATED_AUDIO.map(([id, label, sub]) => (
+        <Choice key={id || "all"} radio on={cur === id} label={label} sub={sub} testid={`created-audio-${id ? id.slice(0, 3) : "all"}`} onClick={() => set("tracks", { ...t, audio: id ? [id] : [] })} />
+      ))}
+    </Group>
+  );
+}
+
 export function TracksField({ v, set }) {
   const toast = useToast();
   const [scan, setScan] = useState(null);

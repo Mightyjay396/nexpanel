@@ -166,6 +166,8 @@ func (p *tsProber) parsePMT(pl []byte) {
 			e.codec, e.video = "hevc", true
 		case 0x01, 0x02:
 			e.codec, e.video = "mpeg2", true
+		case 0x10:
+			e.codec, e.video = "mpeg4", true
 		case 0x0F:
 			e.codec = "aac"
 		case 0x11:
@@ -384,6 +386,21 @@ func nalUnits(b []byte) [][]byte {
 }
 
 func videoHeader(codec string, b []byte) (string, int, int) {
+	if codec == "mpeg4" {
+		sc := startCodes(b)
+		for k, i := range sc {
+			if c := b[i+3]; c >= 0x20 && c <= 0x2F {
+				end := len(b)
+				if k+1 < len(sc) {
+					end = sc[k+1]
+				}
+				if _, w, h, ok := mp4vVOL(b[i+4 : end]); ok {
+					return "MPEG-4 Part 2", w, h
+				}
+			}
+		}
+		return "", 0, 0
+	}
 	if codec == "mpeg2" {
 		for i := 0; i+8 <= len(b); i++ {
 			if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 && b[i+3] == 0xB3 {

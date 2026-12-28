@@ -1925,3 +1925,6 @@ ALTER TABLE providers ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'xtrea
 DO $$ BEGIN
   ALTER TABLE providers ADD CONSTRAINT providers_kind_check CHECK (kind IN ('xtream', 'flussonic'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+-- v1.6.37: Servers & tree > No viewers here: servers of a channel that only feed the others (a created channel's
+-- files server sends it to the load balancers, whose viewers use their own bandwidth)
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS feed_ids bigint[] NOT NULL DEFAULT '{}';

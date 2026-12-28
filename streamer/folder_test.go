@@ -58,7 +58,7 @@ func TestFolderFiles(t *testing.T) {
 		}
 		return l
 	}
-	want := []string{"movie.ts", "Saison 1/E1.mp4", "Saison 2/E9.mkv", "Saison 2/E10.mkv", "Saison 10/E01.mkv"}
+	want := []string{"movie.ts", "Saison 1/E1.mp4", "Saison 2/clip.avi", "Saison 2/E9.mkv", "Saison 2/E10.mkv", "Saison 10/E01.mkv"}
 	if got := rel(folderFiles(root, 100)); !slices.Equal(got, want) {
 		t.Fatalf("files %q, want %q", got, want)
 	}

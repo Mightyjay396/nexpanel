@@ -75,7 +75,7 @@ func (h *Hub) pullPlaylist(ctx context.Context, c *Content, onData func()) error
 	for ctx.Err() == nil {
 		items := playItems(c) // folders read again at every loop: new files played, removed ones gone
 		if len(items) == 0 {
-			return errors.New("no TS, MP4 or MKV file in the created channel's folders on this server")
+			return errors.New("no TS, MP4, MKV or AVI file in the created channel's folders on this server")
 		}
 		from := resume.from(items)
 		resume = plPos{}
@@ -109,6 +109,31 @@ func (h *Hub) pullPlaylist(ctx context.Context, c *Content, onData func()) error
 	return nil
 }
 
+// itemTracks: a created channel set to an audio language (Map: "fr:*:*") sends only the item's tracks in that language,
+// the item's first one when it has none; not set, every track
+func itemTracks(trs []*mp4Track, want []string) []*mp4Track {
+	if len(want) == 0 {
+		return trs
+	}
+	var v, a, keep []*mp4Track
+	for _, t := range trs {
+		if t.kind == "soun" {
+			a = append(a, t)
+		} else {
+			v = append(v, t)
+		}
+	}
+	for i, id := range mp4AudioIDs(a) {
+		if wanted(want, id) {
+			keep = append(keep, a[i])
+		}
+	}
+	if len(keep) == 0 && len(a) > 0 {
+		keep = a[:1]
+	}
+	return append(v, keep...)
+}
+
 func itemTitle(c *Content, i int, src string) string {
 	if i < len(c.Titles) && c.Titles[i] != "" {
 		return c.Titles[i]
@@ -122,7 +147,7 @@ const folderSrc = "folder:"
 const maxPlayItems = 50000
 
 // files openDemux plays
-var playExt = map[string]bool{".ts": true, ".m2ts": true, ".mts": true, ".mp4": true, ".m4v": true, ".mov": true, ".mkv": true, ".webm": true}
+var playExt = map[string]bool{".ts": true, ".m2ts": true, ".mts": true, ".mp4": true, ".m4v": true, ".mov": true, ".mkv": true, ".webm": true, ".avi": true}
 
 type plItem struct {
 	src, title string
@@ -244,7 +269,7 @@ func (h *Hub) playItem(ctx context.Context, src string, c *Content, prev **tsMux
 			savePos(h.id, plPos{Src: src, Index: n.index - 1, Start: n.start.Unix(), Dur: l.length()})
 		}
 	}
-	trs := d.tracks()
+	trs := itemTracks(d.tracks(), c.Tracks.Audio)
 	if len(trs) == 0 {
 		return base, errors.New("no video/audio track that MPEG-TS can carry")
 	}
@@ -382,8 +407,10 @@ func openDemux(ext string, r readSeekerAt, size int64, cl io.Closer) (demuxer, e
 		return newMP4File(r, size, cl)
 	case hdr[0] == 0x47, ext == ".ts" || ext == ".m2ts" || ext == ".mts":
 		return newTSFile(io.NewSectionReader(r, 0, size), cl)
+	case string(hdr[0:4]) == "RIFF" && string(hdr[8:12]) == "AVI ", ext == ".avi":
+		return newAVI(io.NewSectionReader(r, 0, size), cl)
 	}
-	return nil, errors.New("unsupported file type (use TS, MP4 or MKV)")
+	return nil, errors.New("unsupported file type (use TS, MP4, MKV or AVI)")
 }
 
 // httpRA reads a remote file with Range requests and a small block cache
@@ -1090,6 +1117,7 @@ func (m *mkvFile) parseTracks(b []byte) {
 		var ch int
 		bad := false
 		lang = "und"
+		bcp := ""
 		ebmlKids(te, func(id uint64, p []byte) {
 			switch id {
 			case 0xD7:
@@ -1102,6 +1130,10 @@ func (m *mkvFile) parseTracks(b []byte) {
 				priv = p
 			case 0x22B59C:
 				lang = string(p)
+			case 0x22B59D: // LanguageBCP47 (fr-CA), over the old 3-letter one
+				if l := iso639(string(p)); l != "" {
+					bcp = l
+				}
 			case 0x23E383:
 				durNS = int64(ebmlUint(p))
 			case 0xE1:
@@ -1164,7 +1196,10 @@ func (m *mkvFile) parseTracks(b []byte) {
 		if tr.kind == "vide" && (typ != 1 || len(vids) > 0) || tr.kind == "soun" && typ != 2 {
 			return
 		}
-		if len(lang) != 3 {
+		if bcp != "" {
+			tr.lang = bcp
+		}
+		if len(tr.lang) != 3 {
 			tr.lang = ""
 		}
 		m.tracks_[num] = &mkvTrack{tr: tr, strip: strip, durNS: durNS}

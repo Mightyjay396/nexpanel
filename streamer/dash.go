@@ -1203,6 +1203,10 @@ func iso639(l string) string {
 		l = l[:i]
 	}
 	if len(l) == 3 {
+		// bibliographic codes (fre, ger: Matroska files) as the terminology ones
+		if t, ok := map[string]string{"fre": "fra", "ger": "deu", "dut": "nld", "chi": "zho", "cze": "ces", "gre": "ell", "per": "fas", "rum": "ron", "slo": "slk", "alb": "sqi", "arm": "hye", "baq": "eus", "geo": "kat", "ice": "isl", "mac": "mkd", "may": "msa", "bur": "mya", "tib": "bod", "wel": "cym"}[l]; ok {
+			return t
+		}
 		return l
 	}
 	m := map[string]string{"fr": "fra", "en": "eng", "es": "spa", "de": "deu", "it": "ita", "pt": "por", "ar": "ara", "nl": "nld", "ru": "rus",

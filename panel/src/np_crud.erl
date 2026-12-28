@@ -11,7 +11,7 @@ spec(<<"categories">>) ->
 spec(<<"streams">>) ->
     #{t => "streams", cols => [name, category_id, sources, proxy_id, user_agent, headers, epg_channel_id, epg_source_id, epg_lang, logo, always_on, enabled, sort, notes, server_ids,
                          server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks, auto_restart, source_proxy,
-                         sync_name, sync_logo, provider_id, provider_ref, category_ids, overlay],
+                         sync_name, sync_logo, provider_id, provider_ref, category_ids, overlay, feed_ids],
       search => [id, name, notes, epg_channel_id, sources], filters => [enabled, provider_id, stream_type], order => "t.sort, t.id", hide => [<<"drm_keys">>],
       extra_qs => fun restart_cols/1, sort_extra => [<<"restarts">>, <<"failures">>, <<"category_name">>], sort_fun => fun stream_sort/3,
       match_fun => fun source_match/2,

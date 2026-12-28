@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.37
+
+### Added
+- **AVI files in created channels**: XviD / DivX (packed B-frames included) with MP3, AC-3 or PCM sound play as they are,
+  no conversion. Folders of a created channel now include their .avi files.
+- **Audio language of a created channel** (Map tab): French, English or every track. Each movie / episode it plays keeps
+  only its tracks in that language (its first track when it has none). New created channels start in French.
+- **Servers & tree > No viewers here**: a server of a channel that only feeds the others. Example: the server that has
+  the files of a created channel sends it once to a load balancer (which takes it through that server), and every viewer
+  goes to the load balancer and uses its bandwidth. At least one server of the channel keeps its viewers.
+
 ## 1.6.36
 
 ### Added

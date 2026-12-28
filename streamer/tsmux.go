@@ -5,7 +5,7 @@ import (
 	"sort"
 )
 
-// MPEG-TS muxer for fMP4 samples: codecs are copied as they are (H.264, H.265, AAC, MP3, AC-3, E-AC-3)
+// MPEG-TS muxer for fMP4 samples: codecs are copied as they are (H.264, H.265, MPEG-4 Part 2, AAC, MP3, AC-3, E-AC-3)
 
 type tsStream struct {
 	pid      uint16
@@ -43,7 +43,7 @@ type muxSample struct {
 
 func tsSupported(codec string) bool {
 	switch codec {
-	case "avc", "hevc", "aac", "mp3", "ac3", "eac3":
+	case "avc", "hevc", "mp4v", "aac", "mp3", "ac3", "eac3":
 		return true
 	}
 	return false
@@ -59,6 +59,8 @@ func newTSMux(tracks []*mp4Track) *tsMuxer {
 			st.typ, st.sid = 0x1B, 0xE0
 		case "hevc":
 			st.typ, st.sid = 0x24, 0xE0
+		case "mp4v": // MPEG-4 Part 2 (XviD / DivX)
+			st.typ, st.sid = 0x10, 0xE0
 		case "aac":
 			st.typ, st.sid = 0x0F, 0xC0
 		case "mp3":

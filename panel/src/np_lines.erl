@@ -254,7 +254,7 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
     Bq = case maps:get(<<"bouquet_ids">>, L) of null when not is_map_key(<<"preview">>, L) -> []; X -> X end,
     Sql = case Type of
               T when T =:= <<"live">>; T =:= <<"timeshift">> ->
-                  "SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.server_tree::text AS server_tree, s.tree_fallback, "
+                  "SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.feed_ids, s.server_tree::text AS server_tree, s.tree_fallback, "
                   "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, s.overlay::text AS overlay, coalesce(p.url, '') AS proxy, np_src_paths(s.id, s.source_proxy)::text AS source_paths, "
                   "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND q.group_id = p.group_id), '{}') AS proxy_alts "
                   "FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
@@ -423,7 +423,7 @@ node_content1(C, Node) ->
                  C#{<<"sources">> => [S || {S, _, _} <- Its], <<"titles">> => [T || {_, T, _} <- Its], <<"durations">> => [D || {_, _, D} <- Its]};
              _ -> C
          end,
-    C1 = maps:without([<<"server_tree">>, <<"tree_fallback">>, <<"tv_archive">>, <<"tv_archive_days">>, <<"archive_server_id">>, <<"playlist">>], C0),
+    C1 = maps:without([<<"server_tree">>, <<"tree_fallback">>, <<"tv_archive">>, <<"tv_archive_days">>, <<"archive_server_id">>, <<"playlist">>, <<"feed_ids">>], C0),
     C1#{<<"relay">> => Relay, <<"relay_pin">> => RelayPin, <<"relay_fallback">> => maps:get(<<"tree_fallback">>, C, false) =:= true, <<"tracks">> => tracks(maps:get(<<"tracks">>, C, #{})),
         <<"archive_days">> => Arc, <<"always_on">> => maps:get(<<"always_on">>, C, false) =:= true orelse Arc > 0, <<"overlay">> => overlay(maps:get(<<"overlay">>, C, #{})),
         <<"source_paths">> => case maps:get(<<"type">>, C, <<"live">>) of <<"created">> -> []; _ -> src_paths(maps:get(<<"source_paths">>, C, [])) end}.
@@ -531,7 +531,7 @@ route_module(L, C, Mod, Path, Type, Id, Ip, Ua, Fmt) ->
 %% live: the main server sends each viewer to the least loaded server of the channel; a load balancer serves only its own channels
 route_live(L, C, Type, Id, Ip, Ua, Fmt) ->
     Node = get(np_node),
-    Sids = case maps:get(<<"server_ids">>, C, []) of null -> []; [] -> []; X -> X end,
+    Sids = viewer_servers(maps:get(<<"server_ids">>, C, []), maps:get(<<"feed_ids">>, C, [])),
     Mine = (Sids =:= [] andalso Node =:= 1) orelse lists:member(Node, Sids),
     Cn = node_content(C, Node),
     Forced = forced(L, Sids),
@@ -545,6 +545,13 @@ route_live(L, C, Type, Id, Ip, Ua, Fmt) ->
                 none -> deny(503, <<"no server available for this channel">>)
             end
     end.
+
+%% the servers of the channel its viewers go to: not the ones that only feed the others (Servers & tree > No viewers here),
+%% unless they all do
+viewer_servers(S, F) when is_list(S), S =/= [], is_list(F), F =/= [] ->
+    case S -- F of [] -> S; V -> V end;
+viewer_servers(S, _) when is_list(S) -> S;
+viewer_servers(_, _) -> [].
 
 %% Lines > Edit > Server: this line always plays from that server when it carries the channel and is online
 forced(L, Sids) ->

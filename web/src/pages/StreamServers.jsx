@@ -10,6 +10,9 @@ export function ServerTree({ value, set, lookups }) {
   const servers = lookups.servers || [];
   const sel = ids(value);
   const tree = value.server_tree || {};
+  const feed = (value.feed_ids || []).map(Number);
+  // at least one server of the channel keeps its viewers
+  const feedToggle = (id, on) => (on ? sel.some((x) => x !== id && !feed.includes(x)) && set("feed_ids", [...feed, id]) : set("feed_ids", feed.filter((x) => x !== id)));
   const name = (id) => servers.find((s) => s.id === id)?.name || `#${id}`;
   const toggle = (id) => {
     const next = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id];
@@ -18,6 +21,7 @@ export function ServerTree({ value, set, lookups }) {
     Object.entries(tree).forEach(([k, p]) => { if (next.includes(Number(k)) && next.includes(Number(p))) t[k] = Number(p); });
     set("server_ids", next);
     set("server_tree", t);
+    set("feed_ids", feed.filter((x) => next.includes(x)));
     if (value.archive_server_id && !next.includes(value.archive_server_id)) set("archive_server_id", next[0]);
   };
   const setParent = (id, p) => {
@@ -42,13 +46,20 @@ export function ServerTree({ value, set, lookups }) {
       <div className="flex items-center gap-1.5 text-[11px] font-mono" style={{ paddingLeft: depth * 18 }} data-testid={`tree-node-${id}`}>
         <ArrowRight className="w-3 h-3 text-slate-600" /><Server className="w-3 h-3 text-blue-300" /><span className="text-slate-200">{name(id)}</span>
         {Number(value.archive_server_id) === id && value.tv_archive && <span className="text-[10px] text-amber-300">· records timeshift</span>}
+        {feed.includes(id) && sel.length > 1 && <span className="text-[10px] text-sky-300" data-testid={`tree-feed-tag-${id}`}>· no viewers</span>}
       </div>
       {children(id).map((c) => branch(c, depth + 1))}
     </Fragment>
   );
   const anyParent = sel.some((id) => parentOf(value, id));
+  const created = value.stream_type === "created";
   return (
     <div className="space-y-3" data-testid="server-tree">
+      {created && sel.length > 1 && (
+        <p className="text-[11px] text-slate-400" data-testid="tree-created-hint">
+          A server without the files takes the channel through the server that has them (Its own files = the files saved on that server): its viewers use its own bandwidth, the server with the files sends it the channel only once.
+        </p>
+      )}
       <div className="flex flex-wrap gap-1.5">
         {servers.map((s) => {
           const on = sel.includes(s.id);
@@ -68,16 +79,22 @@ export function ServerTree({ value, set, lookups }) {
               <span className="text-xs font-medium sm:w-40 truncate">{name(id)}</span>
               <span className="text-[11px] text-slate-500 shrink-0">takes the stream from</span>
               <div className="sm:w-56">
-                <Select data-testid={`tree-parent-${id}`} value={parentOf(value, id) || ""} placeholder="The source directly"
+                <Select data-testid={`tree-parent-${id}`} value={parentOf(value, id) || ""} placeholder={created ? "Its own files" : "The source directly"}
                   onChange={(e) => setParent(id, e.target.value)}
                   options={sel.filter((x) => !blocked.has(x)).map((x) => ({ value: x, label: name(x) }))} />
               </div>
+              {sel.length > 1 && (
+                <div className="sm:ml-auto" title="Its viewers go to the other servers of the channel: it only sends the channel to the servers that take it through it">
+                  <Toggle testid={`tree-feed-${id}`} checked={feed.includes(id)}
+                    onChange={(x) => feedToggle(id, x)} label="No viewers here" />
+                </div>
+              )}
             </div>
           );
         })}
       </div>
       <div className="rounded-md bg-black/20 px-3 py-2 space-y-1" data-testid="tree-preview">
-        <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-300"><Radio className="w-3 h-3" />Source</div>
+        <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-300"><Radio className="w-3 h-3" />{created ? "Files" : "Source"}</div>
         {roots.map((id) => branch(id, 1))}
       </div>
       {anyParent && (
