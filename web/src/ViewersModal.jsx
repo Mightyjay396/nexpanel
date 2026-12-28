@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { Eye, Unplug } from "lucide-react";
 import { api, fmt } from "./api";
@@ -47,9 +48,12 @@ function ViewersList({ kind, id, title, onClose }) {
 
 export function ViewersCount({ n, kind, id, title, testid }) {
   const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  // a server: Live Connections filtered on it
+  const show = () => (kind === "server" ? nav(`/connections?node=${id}`) : setOpen(true));
   return (
     <>
-      <button type="button" disabled={!n} onClick={(e) => { e.stopPropagation(); setOpen(true); }} data-testid={testid} title={n ? `${n} watching now: tap to see who` : "Nobody watching"}
+      <button type="button" disabled={!n} onClick={(e) => { e.stopPropagation(); show(); }} data-testid={testid} title={n ? `${n} watching now: tap to see who` : "Nobody watching"}
         className={cx("inline-flex items-center gap-1 rounded px-1.5 py-1 -mx-1.5 font-mono text-[11px] transition-colors", n ? "text-blue-300 hover:bg-blue-500/15 underline decoration-dotted underline-offset-2" : "text-slate-600 cursor-default")}>
         <Eye className="w-3 h-3" />{n}
       </button>

@@ -251,3 +251,19 @@ func TestItemTracksLanguage(t *testing.T) {
 		t.Fatal("bibliographic language codes")
 	}
 }
+
+// no language chosen: every track, the file's default one first (Matroska FlagDefault)
+func TestItemTracksDefault(t *testing.T) {
+	v := &mp4Track{kind: "vide", codec: "avc"}
+	en := &mp4Track{kind: "soun", codec: "ac3", lang: "eng", nodef: true}
+	fr := &mp4Track{kind: "soun", codec: "aac", lang: "fre"}
+	de := &mp4Track{kind: "soun", codec: "aac", lang: "ger", nodef: true}
+	got := itemTracks([]*mp4Track{v, en, fr, de}, nil)
+	if len(got) != 4 || got[0] != v || got[1] != fr || got[2] != en || got[3] != de {
+		t.Fatalf("default track first: %v", got)
+	}
+	all := []*mp4Track{v, {kind: "soun", lang: "eng"}, {kind: "soun", lang: "fre"}}
+	if got := itemTracks(all, nil); len(got) != 3 || got[1].lang != "eng" {
+		t.Fatal("no flag: file order kept")
+	}
+}

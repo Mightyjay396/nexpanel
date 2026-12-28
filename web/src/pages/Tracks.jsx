@@ -131,7 +131,7 @@ function ScanChoices({ scan, t, put, toast }) {
 }
 
 /* created channel: the audio language of every movie / episode it plays (the file's tracks in that language only) */
-const CREATED_AUDIO = [["fra:*:*", "French (FR)", "the French track of each file, its first track when it has none"], ["eng:*:*", "English (EN)", "the English track of each file, its first track when it has none"], ["", "Every track", "each file as it is: the client's player picks (often the first)"]];
+const CREATED_AUDIO = [["fra:*:*", "French (FR)", "the French track of each file, its first track when it has none"], ["eng:*:*", "English (EN)", "the English track of each file, its first track when it has none"], ["", "Not chosen: every track", "each file as it is: the client's player picks (default)"]];
 export function CreatedAudio({ v, set }) {
   const t = v.tracks || {};
   const cur = t.audio?.[0] || "";

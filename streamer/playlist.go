@@ -112,9 +112,6 @@ func (h *Hub) pullPlaylist(ctx context.Context, c *Content, onData func()) error
 // itemTracks: a created channel set to an audio language (Map: "fr:*:*") sends only the item's tracks in that language,
 // the item's first one when it has none; not set, every track
 func itemTracks(trs []*mp4Track, want []string) []*mp4Track {
-	if len(want) == 0 {
-		return trs
-	}
 	var v, a, keep []*mp4Track
 	for _, t := range trs {
 		if t.kind == "soun" {
@@ -122,6 +119,18 @@ func itemTracks(trs []*mp4Track, want []string) []*mp4Track {
 		} else {
 			v = append(v, t)
 		}
+	}
+	// no language chosen: every track, the file's default one first (the player starts on the first)
+	if len(want) == 0 {
+		for i, t := range a {
+			if !t.nodef {
+				if i > 0 && a[0].nodef {
+					a = append(append([]*mp4Track{t}, a[:i]...), a[i+1:]...)
+				}
+				break
+			}
+		}
+		return append(v, a...)
 	}
 	for i, id := range mp4AudioIDs(a) {
 		if wanted(want, id) {
@@ -1115,7 +1124,7 @@ func (m *mkvFile) parseTracks(b []byte) {
 		var durNS int64
 		var rate float64
 		var ch int
-		bad := false
+		bad, nodef := false, false
 		lang = "und"
 		bcp := ""
 		ebmlKids(te, func(id uint64, p []byte) {
@@ -1130,6 +1139,8 @@ func (m *mkvFile) parseTracks(b []byte) {
 				priv = p
 			case 0x22B59C:
 				lang = string(p)
+			case 0x88: // FlagDefault
+				nodef = ebmlUint(p) == 0
 			case 0x22B59D: // LanguageBCP47 (fr-CA), over the old 3-letter one
 				if l := iso639(string(p)); l != "" {
 					bcp = l
@@ -1171,7 +1182,7 @@ func (m *mkvFile) parseTracks(b []byte) {
 		if bad {
 			return
 		}
-		tr := &mp4Track{id: uint32(num), lang: lang, timescale: 90000}
+		tr := &mp4Track{id: uint32(num), lang: lang, timescale: 90000, nodef: nodef}
 		switch {
 		case codecID == "V_MPEG4/ISO/AVC":
 			tr.codec, tr.kind = "avc", "vide"

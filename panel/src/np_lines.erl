@@ -1040,10 +1040,23 @@ heartbeat(B, Node) ->
     end,
     log_closed([C || #{<<"c">> := C} <- Closed], <<"closed">>),
     [np_cache:lput({np_pend, C}, closed) || #{<<"c">> := C} <- Closed, np_cache:lget({np_pend, C}) =:= waiting],
+    quality(Node, Alive, is_map(maps:get(<<"node_stats">>, B, null))),
     Kills = np_live:take_kills(Node),
     np_live:refresh([{C, L} || #{<<"c">> := C, <<"l">> := L} <- Alive, not lists:member(C, Kills)]),
     np_live:remove([{C, L} || #{<<"c">> := C, <<"l">> := L} <- Closed]),
     #{<<"kill">> => Kills}.
+
+%% Live Connections > quality square: each viewer's quality as its server measured it (in memory, one map per server:
+%% the full heartbeat replaces it, a draining engine's adds to it)
+quality(Node, Alive, Full) ->
+    Q = maps:from_list([{C, V} || #{<<"c">> := C, <<"q">> := V} <- Alive, is_integer(V)]),
+    Old = case np_cache:lget({np_quality, Node}) of M when is_map(M), not Full -> M; _ -> #{} end,
+    np_cache:lput({np_quality, Node}, maps:merge(Old, Q)).
+
+with_quality(Rows) ->
+    Q = lists:foldl(fun(N, Acc) -> case np_cache:lget({np_quality, N}) of M when is_map(M) -> maps:merge(Acc, M); _ -> Acc end end,
+                    #{}, lists:usort([np_util:int(maps:get(<<"node">>, M, 1), 1) || M <- Rows])),
+    [M#{<<"quality">> => maps:get(maps:get(<<"conn_id">>, M, <<>>), Q, null)} || M <- Rows].
 
 %% connection history (before the live keys are removed)
 log_closed([], _) -> ok;
@@ -1074,7 +1087,7 @@ connections(Owner) ->
            end,
     Names = names([np_util:int(maps:get(<<"line_id">>, M)) || M <- Rows]),
     lists:sort(fun(A, B) -> maps:get(<<"duration">>, A) =< maps:get(<<"duration">>, B) end,
-               [M#{<<"username">> => U, <<"line_type">> => T, <<"is_restreamer">> => R} || M <- Rows, {U, T, R} <- [maps:get(np_util:int(maps:get(<<"line_id">>, M)), Names, {<<"?">>, <<"direct">>, false})]]).
+               with_quality([M#{<<"username">> => U, <<"line_type">> => T, <<"is_restreamer">> => R} || M <- Rows, {U, T, R} <- [maps:get(np_util:int(maps:get(<<"line_id">>, M)), Names, {<<"?">>, <<"direct">>, false})]])).
 
 %% username + XUI connection type of each line: MAG / Enigma2 box, trial, or direct; restreamer line or client
 names([]) -> #{};

@@ -338,15 +338,21 @@ func (s *Segmenter) count() int {
 
 // get returns the segment with a reference the caller gives back with unref
 func (s *Segmenter) get(seq int64) *segBuf {
+	b, _ := s.getDur(seq)
+	return b
+}
+
+// getDur: get, and the segment's length in seconds
+func (s *Segmenter) getDur(seq int64) (*segBuf, float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, g := range s.segs {
 		if g.seq == seq {
 			g.buf.ref()
-			return g.buf
+			return g.buf, g.dur
 		}
 	}
-	return nil
+	return nil, 0
 }
 
 func (s *Segmenter) playlist(prefix string) string {

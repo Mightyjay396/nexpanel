@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -285,7 +286,7 @@ func useSavedPanel() {
 
 func initEdge(h http.Handler) {
 	edgeHTTP.srv, edgeTLS.srv = newEdgeServer(h), newEdgeServer(h)
-	edgeHTTP.srv.ConnContext = linkConnCtx
+	edgeHTTP.srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context { return linkConnCtx(viewerConnCtx(ctx, c), c) }
 	edgeHTTP.srv.ErrorLog = log.New(quietLog{}, "", log.LstdFlags)
 	tlsConfig(edgeTLS.srv)
 }
@@ -311,7 +312,7 @@ func serveEdge() {
 }
 
 func newEdgeServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 120 * time.Second}
+	return &http.Server{Handler: h, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 120 * time.Second, ConnContext: viewerConnCtx}
 }
 
 // applyPorts: ports pushed by the panel (Edit server); the extra ports that go are closed first and the new ones opened

@@ -884,7 +884,7 @@ func exitDrained() {
 	connMu.Lock()
 	for id, c := range conns {
 		if !c.moved && (!c.killed || c.kicked) {
-			closed = append(closed, hbItem{id, c.line})
+			closed = append(closed, hbItem{C: id, L: c.line})
 		}
 	}
 	connMu.Unlock()

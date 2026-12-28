@@ -104,15 +104,29 @@ merge_nodes(Local) ->
             case maps:get(Sid, A, undefined) of
                 undefined -> A#{Sid => V#{<<"nodes">> => [N]}};
                 Cur ->
-                    %% the bitrate, uptime and source shown are those of a server where it plays
+                    %% the bitrate, uptime and source shown are those of a server where it plays, from its own source rather
+                    %% than through another server (server tree); a created channel's Now playing (4/63) from where it plays its files
                     {Base, Other} = case {maps:get(<<"status">>, Cur, <<>>), maps:get(<<"status">>, V, <<>>)} of
+                                        {<<"online">>, <<"online">>} -> own_source(Cur, V);
                                         {<<"online">>, _} -> {Cur, V}; {_, <<"online">>} -> {V, Cur}; _ -> {Cur, V}
                                     end,
-                    A#{Sid => (worst_speed(Base, Other))#{<<"viewers">> => np_util:int(maps:get(<<"viewers">>, Cur, 0)) + np_util:int(maps:get(<<"viewers">>, V, 0)),
+                    A#{Sid => (now_playing(worst_speed(Base, Other), Other))#{<<"viewers">> => np_util:int(maps:get(<<"viewers">>, Cur, 0)) + np_util:int(maps:get(<<"viewers">>, V, 0)),
                                     <<"nodes">> => maps:get(<<"nodes">>, Cur, []) ++ [N]}}
             end
         end, Acc, Ss)
     end, L0, Lbs).
+
+own_source(Cur, V) ->
+    case {maps:get(<<"via">>, Cur, <<>>), maps:get(<<"via">>, V, <<>>)} of
+        {<<"parent">>, X} when X =/= <<"parent">> -> {V, Cur};
+        _ -> {Cur, V}
+    end.
+
+now_playing(B, O) ->
+    case {maps:get(<<"now">>, B, null), maps:get(<<"now">>, O, null)} of
+        {N, M} when not is_map(N), is_map(M) -> B#{<<"now">> => M};
+        _ -> B
+    end.
 
 node_state(I, V) ->
     N0 = #{<<"id">> => I, <<"status">> => maps:get(<<"status">>, V, <<>>), <<"viewers">> => maps:get(<<"viewers">>, V, 0)},

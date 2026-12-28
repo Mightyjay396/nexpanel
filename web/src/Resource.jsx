@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import { Search, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Plus, Pencil, Trash2, RefreshCw, X, Columns3 } from "lucide-react";
-import { FilterControl, Pager } from "./Filters";
+import { FilterControl, Pager, useUrlList } from "./Filters";
 
 import { api } from "./api";
 import { DatePick } from "./DatePick";
@@ -298,11 +298,9 @@ export default function ResourcePage(props) {
   const fields = useFieldsHook(list, props.fields, { list, endpoint });
   const [sp, setSp] = useSearchParams();
   const [data, setData] = useState({ rows: [], total: 0 });
-  const [q, setQ] = useState(sp.get("q") || "");
-  const [fv, setFv] = useState(() => Object.fromEntries([...filters.flatMap((f) => (f.type === "dates" ? ["from", "to"] : [f.key])), ...urlKeys].map((k) => [k, sp.get(k)]).filter(([, v]) => v)));
-  const [page, setPage] = useState(1);
-  const [per, setPer] = useState(perPage);
-  const [sort, setSort] = useState(props.defaultSort || null);
+  // kept in the address (a refresh stays on the same category, search and page); a list inside a page uses its own keys
+  const { q, setQ, fv, setFv, page, setPage, per, setPer, sort, setSort } = useUrlList([...filters.flatMap((f) => (f.type === "dates" ? ["from", "to"] : [f.key])), ...urlKeys],
+    { prefix: compact ? `${testid}.` : "", per: perPage, sort: props.defaultSort || null, plain: urlKeys });
   const [sel, setSel] = useState([]);
   const [loading, setLoading] = useState(true);
   const [edit, setEdit] = useState(null);

@@ -1,9 +1,38 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { api } from "./api";
 import { IconBtn, Input, Select, cx } from "./ui";
 
 /* XUI-style list tools: "Show N entries", pager, date range, searchable pickers */
+
+/* a list's search, filters, page, page size and sort kept in the address: a refresh (or a shared link) opens it as it
+   was. prefix: a second list on the same page keeps its own keys; plain: keys also read without the prefix (links) */
+export function useUrlList(keys, { prefix = "", per: perDefault = 50, sort: sortDefault = null, plain = [] } = {}) {
+  const [sp, setSp] = useSearchParams();
+  const get = (k) => sp.get(prefix + k) || (prefix && plain.includes(k) ? sp.get(k) : null);
+  const [q, setQ] = useState(() => get("q") || "");
+  const [fv, setFv] = useState(() => Object.fromEntries(keys.map((k) => [k, get(k)]).filter(([, v]) => v)));
+  const [page, setPage] = useState(() => Math.max(1, Number(get("page")) || 1));
+  const [per, setPer] = useState(() => Number(get("per")) || perDefault);
+  const [sort, setSort] = useState(() => {
+    const [key, dir] = (get("sort") || "").split(":");
+    return key ? { key, dir: dir === "desc" ? "desc" : "asc" } : sortDefault;
+  });
+  const sig = JSON.stringify([q, keys.map((k) => fv[k] ?? ""), page, per, sort]);
+  useEffect(() => {
+    const cur = new URLSearchParams(window.location.search);
+    const n = new URLSearchParams(cur);
+    const put = (k, v) => (v || v === 0 ? n.set(prefix + k, String(v)) : n.delete(prefix + k));
+    put("q", q);
+    keys.forEach((k) => put(k, fv[k]));
+    put("page", page > 1 ? page : "");
+    put("per", per !== perDefault ? per : "");
+    put("sort", sort && JSON.stringify(sort) !== JSON.stringify(sortDefault) ? `${sort.key}:${sort.dir}` : "");
+    if (n.toString() !== cur.toString()) setSp(n, { replace: true });
+  }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { q, setQ, fv, setFv, page, setPage, per, setPer, sort, setSort };
+}
 export const PAGE_SIZES = [10, 25, 50, 100, 250];
 
 export function Pager({ total, page, per, setPage, setPer, testid = "table", sizes = PAGE_SIZES }) {

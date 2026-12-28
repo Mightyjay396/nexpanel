@@ -3,6 +3,24 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.38
+
+### Added
+- **Live Connections > connection quality** (like XUI): a square in front of each viewer of a live channel, green when it
+  receives the whole channel in time, orange, red very poor (the % on hover). MPEG-TS: what its device acknowledged
+  against what the channel sent meanwhile; HLS: seconds of video fetched against the seconds that went by.
+- **Lists kept in the address**: search, filters (category, server…), page, page size and sort of every list stay in
+  the address, so a refresh (or a shared link) opens the list as it was. A list inside a page keeps its own keys.
+- **Servers / Dashboard > viewers of a server**: opens Live Connections filtered on that server; the Server column of
+  Live Connections filters on it too.
+
+### Changed
+- Created channels: a new channel has no audio language chosen: every track is sent and the client's player picks, as
+  before 1.6.37 (choose French or English in the Map tab); the file's default audio track (Matroska) comes first.
+
+### Fixed
+- Created channels played through another server (server tree): Now playing (4/63, title, time left) shown again.
+
 ## 1.6.37
 
 ### Added

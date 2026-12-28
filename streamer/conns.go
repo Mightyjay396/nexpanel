@@ -28,6 +28,7 @@ type conn struct {
 	started time.Time
 	rs      bool                    // restreamer line
 	card    atomic.Pointer[cardJob] // announcement card waiting for this viewer (card.go)
+	q       atomic.Int32            // connection quality 1-100 (0 = not measured yet), quality.go
 }
 
 var (
@@ -111,6 +112,7 @@ func connCount() int {
 type hbItem struct {
 	C string `json:"c"`
 	L int64  `json:"l"`
+	Q int32  `json:"q,omitempty"` // connection quality (Live Connections), when measured
 }
 
 func heartbeatLoop() {
@@ -140,11 +142,11 @@ func heartbeatLoop() {
 				delete(conns, id)
 				delete(localOpen, id)
 				if !c.killed || c.kicked {
-					pendingClosed = append(pendingClosed, hbItem{id, c.line})
+					pendingClosed = append(pendingClosed, hbItem{C: id, L: c.line})
 				}
 				continue
 			}
-			alive = append(alive, hbItem{id, c.line})
+			alive = append(alive, hbItem{C: id, L: c.line, Q: c.q.Load()})
 		}
 		for id, t := range killedRecent {
 			if now.After(t) {
@@ -224,7 +226,7 @@ func closeConnsLocal(ids []string) {
 // engineVersion: the engine's own version, raised only when the engine code changes (an update that does not change
 // the engine leaves it running, channels stay on their sources). engineBuild: hash of the engine sources, set by the
 // release build (-ldflags "-X main.engineBuild=..."): the panel compares it to know whether an engine must be replaced.
-var engineVersion = "1.6.37"
+var engineVersion = "1.6.38"
 var engineBuild = "dev"
 
 var cpuPrev [2]uint64

@@ -34,6 +34,7 @@ type mp4Track struct {
 	defSize   uint32
 	defFlags  uint32
 	elst      int64 // edit list offset (track timescale): taken off its output timestamps, like ffmpeg / ExoPlayer
+	nodef     bool  // the file says it is not its default track (Matroska FlagDefault 0)
 }
 
 type subSample struct {

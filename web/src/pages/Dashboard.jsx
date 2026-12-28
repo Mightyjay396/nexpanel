@@ -92,7 +92,7 @@ function ServerCard({ s }) {
       {l ? (
         <>
           <div className="grid grid-cols-4 gap-2 text-center">
-            <div><div className="font-mono text-base font-bold text-blue-300" data-testid={`dash-server-viewers-${s.id}`}>{l.clients ?? 0}</div><div className="text-[10px] uppercase tracking-wider text-slate-500">viewers{s.max_clients ? ` /${s.max_clients}` : ""}</div></div>
+            <div><Go to={`/connections?node=${s.id}`} testid={`dash-server-viewers-${s.id}`} className="block font-mono text-base font-bold text-blue-300">{l.clients ?? 0}</Go><div className="text-[10px] uppercase tracking-wider text-slate-500">viewers{s.max_clients ? ` /${s.max_clients}` : ""}</div></div>
             <div><div className="font-mono text-base font-bold text-purple-300" data-testid={`dash-server-in-${s.id}`}>{fmt.mbps(l.net_in_mbps)}</div><div className="text-[10px] uppercase tracking-wider text-slate-500">in</div></div>
             <div><div className="font-mono text-base font-bold text-emerald-300" data-testid={`dash-server-out-${s.id}`}>{fmt.mbps(l.net_out_mbps ?? l.out_mbps)}</div><div className="text-[10px] uppercase tracking-wider text-slate-500">out</div></div>
             <div><div className="font-mono text-base font-bold text-slate-100" data-testid={`dash-server-channels-${s.id}`}>{l.streams_online ?? 0}<span className="text-slate-600 text-sm">/{s.assigned}</span></div><div className="text-[10px] uppercase tracking-wider text-slate-500">channels on</div></div>

@@ -15,6 +15,7 @@ type hlsSess struct {
 	token string
 	hub   int64
 	c     *conn
+	qual  hlsQuality
 	last  time.Time
 	peer  bool // came from the previous engine (its segment numbers are served by it)
 	moved bool // taken by the new engine (draining engine)
@@ -227,6 +228,10 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 	}
 	var card *cardState
 	var cardSeen int64
+	var qual *tsQuality
+	if t != nil && t.c != nil && !t.relay {
+		qual = newTSQuality(h, r)
+	}
 	for {
 		select {
 		case <-hand:
@@ -263,6 +268,9 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 		}
 		if _, err := w.Write(data); err != nil {
 			return
+		}
+		if qual != nil {
+			qual.sent(h, t.c, n)
 		}
 		select {
 		case <-kill:
@@ -354,7 +362,7 @@ func serveSegment(w http.ResponseWriter, r *http.Request, token, file string) {
 		return
 	}
 	h.lastUse.Store(time.Now().Unix())
-	sb := h.seg.get(seq)
+	sb, dur := h.seg.getDur(seq)
 	if sb == nil {
 		if s.peer && peerAlive.Load() && !fromPeer(r) {
 			proxyToPeer(w, r)
@@ -368,7 +376,9 @@ func serveSegment(w http.ResponseWriter, r *http.Request, token, file string) {
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	out(w, liveIdle, s.c.kill).Write(data)
+	if _, err := out(w, liveIdle, s.c.kill).Write(data); err == nil {
+		s.qual.fetched(s.c, dur)
+	}
 }
 
 // hlsCounts: HLS viewers per channel, in one pass (stats of every channel every few seconds)

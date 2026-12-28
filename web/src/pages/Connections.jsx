@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Search, Unplug, X } from "lucide-react";
 import { api, fmt } from "../api";
 import { DataTable, useRowSort } from "../Resource";
-import { Button, Card, Confirm, Go, IconBtn, Input, PageHead, useToast, usePoll } from "../ui";
-import { FilterControl, Pager } from "../Filters";
+import { Button, Card, Confirm, Go, IconBtn, Input, PageHead, cx, useToast, usePoll } from "../ui";
+import { FilterControl, Pager, useUrlList } from "../Filters";
 import { useLookups } from "../Resource";
 
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
@@ -18,20 +18,27 @@ export function GeoBadge({ r }) {
 
 const contentLink = (r) => (r.type === "live" ? `/streams?open=${r.content_id}` : r.type === "movie" ? `/movies?open=${r.content_id}` : `/series?q=${encodeURIComponent((r.content_name || "").replace(/ S\d+E\d+$/, ""))}`);
 
+// like XUI: a square in front of the viewer, green when it receives the whole channel in time, orange, red very poor
+export function Quality({ r }) {
+  const v = r.quality;
+  if (v == null) return <span className="w-2.5 h-2.5 rounded-[3px] border border-white/15 shrink-0" title="Connection quality: not measured yet (measured on live channels, after about 15 seconds)" data-testid={`conn-quality-${r.conn_id}`} />;
+  const c = v >= 90 ? "bg-emerald-400" : v >= 60 ? "bg-amber-400" : "bg-rose-500";
+  return <span className={cx("w-2.5 h-2.5 rounded-[3px] shrink-0", c)} data-testid={`conn-quality-${r.conn_id}`} data-quality={v}
+    title={`Connection quality ${v}%: ${v >= 90 ? "good" : v >= 60 ? "average" : "very poor"} (share of the channel it receives in time)`} />;
+}
+
 const connKind = (r) => (r.is_restreamer ? "Restreamer" : { mag: "MAG", enigma2: "Enigma2", trial: "Trial" }[r.line_type] || "Client");
 
 export default function Connections({ admin }) {
   const toast = useToast();
   const [rows, setRows] = useState([]);
-  const [q, setQ] = useState("");
   const [kill, setKill] = useState(null);
   const [loading, setLoading] = useState(true);
   const [lk] = useLookups(!!admin);
   const load = () => api(admin ? "/admin/connections" : "/reseller/connections").then(setRows).catch(() => {}).finally(() => setLoading(false));
   usePoll(load, 3000);
-  const [fv, setFv] = useState({});
-  const [page, setPage] = useState(1);
-  const [per, setPer] = useState(50);
+  // kept in the address: a refresh keeps the search and filters (Servers > viewers opens it on that server)
+  const { q, setQ, fv, setFv, page, setPage, per, setPer } = useUrlList(["line_id", "content", "node", "cc", "who", "line_type"]);
   // XUI filters: line, channel, server, connection type (direct / MAG / Enigma2 / trial)
   const keyed = rows.map((r) => ({ ...r, content_key: `${r.type}:${r.content_id}`, cc_key: r.cc || "-" }));
   const uniq = (k, l) => [...new Map(keyed.map((r) => [String(r[k]), l(r)])).entries()].sort((a, b) => a[1].localeCompare(b[1])).map(([value, label]) => ({ value, label }));
@@ -51,12 +58,13 @@ export default function Connections({ admin }) {
     setKill(null);
   };
   const cols = [
-    { key: "username", label: "Line", render: (r) => <span className="inline-flex items-center gap-1.5"><Go to={`/lines?open=${r.line_id}&q=${encodeURIComponent(r.username || "")}`} testid={`conn-line-${r.conn_id}`} className="font-mono text-blue-300">{r.username}</Go>
+    { key: "username", label: "Line", render: (r) => <span className="inline-flex items-center gap-1.5"><Quality r={r} /><Go to={`/lines?open=${r.line_id}&q=${encodeURIComponent(r.username || "")}`} testid={`conn-line-${r.conn_id}`} className="font-mono text-blue-300">{r.username}</Go>
       {r.is_restreamer && <span className="px-1.5 py-0.5 rounded border border-cyan-500/30 bg-cyan-500/10 text-[10px] font-medium text-cyan-300" data-testid={`conn-restreamer-${r.conn_id}`}>Restreamer</span>}</span> },
     { key: "is_restreamer", label: "Type", sortValue: connKind, render: (r) => <span className="text-[11px] text-slate-400" data-testid={`conn-kind-${r.conn_id}`}>{connKind(r)}</span> },
     { key: "content_name", label: "Watching", sortValue: (r) => `${r.type} ${r.content_name || ""}`, render: (r) => <span><span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1.5">{r.type}</span>
       {admin ? <Go to={contentLink(r)} testid={`conn-content-${r.conn_id}`}>{r.content_name}</Go> : r.content_name}</span> },
-    ...(admin ? [{ key: "node", label: "Server", sortValue: (r) => (lk.servers || []).find((s) => String(s.id) === String(r.node || 1))?.name || "Main server", render: (r) => <Go to="/servers" testid={`conn-server-${r.conn_id}`} className="font-mono text-[11px] text-slate-400">{(lk.servers || []).find((s) => String(s.id) === String(r.node || 1))?.name || "Main server"}</Go> }] : []),
+    ...(admin ? [{ key: "node", label: "Server", sortValue: (r) => (lk.servers || []).find((s) => String(s.id) === String(r.node || 1))?.name || "Main server", render: (r) => <button type="button" title="Only the viewers of this server" onClick={(e) => { e.stopPropagation(); setFv({ ...fv, node: String(r.node || 1) }); setPage(1); }} data-testid={`conn-server-${r.conn_id}`}
+      className="font-mono text-[11px] text-slate-400 hover:text-blue-200 hover:underline underline-offset-2 decoration-dotted transition-colors">{(lk.servers || []).find((s) => String(s.id) === String(r.node || 1))?.name || "Main server"}</button> }] : []),
     { key: "fmt", label: "Format", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400">{r.fmt}</span> },
     { key: "ip", label: "IP", render: (r) => <span><span className="inline-flex items-center gap-1.5"><span className="font-mono" data-testid={`conn-ip-${r.conn_id}`}>{r.ip}</span><GeoBadge r={r} /></span>
       {r.isp && <span className="block text-[10px] text-slate-500" data-testid={`conn-net-${r.conn_id}`}>{r.isp}</span>}</span> },

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Search, Trash2, X } from "lucide-react";
 import { api, fmt } from "../api";
 import { DataTable, nextSort, useLookups } from "../Resource";
-import { FilterControl, Pager } from "../Filters";
+import { FilterControl, Pager, useUrlList } from "../Filters";
 import { Button, Card, Confirm, Go, Input, PageHead, cx, useToast } from "../ui";
 import { useUrlTab } from "../urlAction";
 
@@ -104,11 +104,7 @@ export function LogTable({ base, kind, columns, filters = [], lookups, testid, c
   const [ver, setVer] = useState(0);
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [q, setQ] = useState("");
-  const [fv, setFv] = useState({});
-  const [page, setPage] = useState(1);
-  const [per, setPer] = useState(50);
-  const [sort, setSort] = useState(null);
+  const { q, setQ, fv, setFv, page, setPage, per, setPer, sort, setSort } = useUrlList(filters.flatMap((f) => (f.type === "dates" ? ["from", "to"] : [f.key])));
   const [data, setData] = useState({ rows: [], total: 0 });
   const [loading, setLoading] = useState(true);
   useEffect(() => {
