@@ -603,7 +603,8 @@ func (r *logoRun) openEnc(sw, sh int) error {
 	if enc == nil {
 		var err error
 		enc, err = go264.NewEncoder(go264.EncoderConfig{Width: w, Height: h, FPSNum: 90000, FPSDen: int(r.odur), GOPSize: int(4 * 90000 / r.odur),
-			RateFactor: crf, VBVMaxrateKbps: maxKbps, VBVBufferKbits: maxKbps, Slices: 1, ForceSoftware: true,
+			// Slices -1: about 2 per core, encoded side by side (1 slice: an HD picture stayed below real time whatever the cores)
+			RateFactor: crf, VBVMaxrateKbps: maxKbps, VBVBufferKbits: maxKbps, Slices: -1, ForceSoftware: true,
 			MotionSearch: go264.MotionSearchZero, ModeDecision: go264.ModeDecisionFast})
 		if err != nil {
 			return &logoFatal{"encoder: " + err.Error(), true}

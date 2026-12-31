@@ -111,8 +111,8 @@ const SECTIONS = {
       { key: "default_user_agent", label: "Default source user agent" },
     ]],
     ["Transcode in Go (beta)", [
-      N("logo_max_cores", "CPU cores per channel", "A transcoded channel (stream editor > Transcode) is decoded and encoded again in pure Go on the server playing it, in its own low-priority process limited to this many cores. 1 to 16 (6 for an HD channel)"),
-      N("logo_max_height", "Automatic resolution (lines)", "For channels left on Automatic: a taller channel is made smaller to this height while it is transcoded (576 = SD, 720, 1080 = never smaller). Measured on a 1080p 30 fps channel: about 5 cores at 576 or 6 at 720 (raise the cores above), about 1 core for a 360p-480p channel; full 1080p needs 10+ cores"),
+      N("logo_max_cores", "CPU cores per channel", "A transcoded channel (stream editor > Transcode) is decoded and encoded again in pure Go on the server playing it, in its own low-priority process. 0 = Automatic (recommended): the cores its picture needs, at most half of the server's. Measured on an old 2.6 GHz Xeon: about 16 cores for a 1080p 50 fps channel made 720p, 8 at 25-30 fps"),
+      N("logo_max_height", "Automatic resolution (lines)", "For channels left on Automatic: a taller channel is made smaller to this height while it is transcoded (576 = SD, 720, 1080 = never smaller). A 50 fps channel needs about twice the cores of a 25 fps one; about 1-2 cores for a 360p-480p channel; full 1080p needs 20+ cores"),
       N("logo_cpu_stop_pct", "Stop transcoding when the server CPU reaches (%)", "Above it the channels play as they come, without transcode or logo (never stopped), tried again 5 min later"),
     ]],
     ["Timeshift (catch-up)", [

@@ -374,7 +374,7 @@ func streamEvent(id int64, level, msg string) {
 // settings from the panel
 type Settings struct {
 	IdleTimeout    int    `json:"idle_timeout_s"`
-	LogoMaxCores   int    `json:"logo_max_cores"`    // logo on the picture: cores per channel (2)
+	LogoMaxCores   int    `json:"logo_max_cores"`    // transcode: cores per channel, 0 = automatic (half of the server's)
 	LogoMaxHeight  int    `json:"logo_max_height"`   // and the height it makes a taller picture (576)
 	LogoCPUStop    int    `json:"logo_cpu_stop_pct"` // server CPU at which logos stop (85)
 	ReconnDelay    int    `json:"reconnect_delay_s"`

@@ -84,10 +84,14 @@ info() ->
     L = latest(),
     fresh(L),
     Tag = maps:get(<<"tag">>, L, undefined),
-    New = main_new(Tag, Cur),
+    Job = last_job(),
+    %% while an update runs, the panel restarts on the new version before its engine switched: not "did not finish"
+    New = case is_map(Job) andalso maps:get(<<"status">>, Job, null) =:= <<"running">> of
+              true -> Tag =/= undefined andalso newer(Tag, Cur);
+              false -> main_new(Tag, Cur)
+          end,
     Srv = [server(S, Cur) || S <- np_db:rows("SELECT id, name, role FROM servers ORDER BY id <> 1, role = 'proxy', id", [])],
     Later = later(),
-    Job = last_job(),
     #{<<"current">> => Cur,
       <<"latest">> => case Tag of undefined -> null; _ -> maps:without([<<"error">>, <<"checked_at">>, <<"repo">>], L) end,
       <<"error">> => maps:get(<<"error">>, L, null),

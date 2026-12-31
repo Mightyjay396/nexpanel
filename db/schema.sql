@@ -1278,7 +1278,7 @@ CREATE TABLE IF NOT EXISTS transcode_logos (
   height     int NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO settings(key, value) VALUES ('logo_max_cores', '2'), ('logo_max_height', '576'), ('logo_cpu_stop_pct', '85') ON CONFLICT (key) DO NOTHING;
+INSERT INTO settings(key, value) VALUES ('logo_max_cores', '0'), ('logo_max_height', '576'), ('logo_cpu_stop_pct', '85') ON CONFLICT (key) DO NOTHING;
 
 -- 1.2.171: the last test of each source of a channel (stream editor > Sources), shown under the source at the next opening
 CREATE TABLE IF NOT EXISTS stream_source_tests (
@@ -1947,3 +1947,7 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS np_stream_ondemand_arc ON streams;
 CREATE TRIGGER np_stream_ondemand_arc BEFORE INSERT OR UPDATE OF tv_archive, always_on ON streams FOR EACH ROW EXECUTE FUNCTION np_stream_ondemand_arc();
+-- v1.6.41: transcode cores per channel are automatic by default (0: what the picture needs, at most half of the server's
+-- cores); 2 cores kept an HD channel far below real time: servers still on the old default move to it once
+WITH m AS (INSERT INTO settings(key, value) VALUES ('logo_cores_auto', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
+UPDATE settings SET value = '0' WHERE key = 'logo_max_cores' AND value = '2' AND EXISTS (SELECT 1 FROM m);

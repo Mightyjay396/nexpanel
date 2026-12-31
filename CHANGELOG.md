@@ -3,6 +3,24 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.41
+
+### Changed
+- **Transcode in Go: cores per channel automatic by default** (Settings > Streaming, 0 = Automatic): a transcoded
+  channel may use the cores its picture needs, at most half of the server's (2 kept an HD channel far below real
+  time). The picture is now encoded in several slices side by side and resized on up to 16 cores: a 1080p 50 fps
+  channel made 720p went from 0.32x to real time on a 2013 Xeon. Servers still on the old default (2) move to
+  Automatic once; a value chosen by the admin is kept. A channel that falls behind says how many cores it may use and
+  what can help.
+- **Channel order of a category: several channels at once** (like XUI): tick channels (Shift for a range, or tick all
+  the ones found) and move them as a block to the top, up, down or to the bottom, keeping their order.
+
+### Fixed
+- **Restart on edit** now works like the Restart button: a stopped channel starts again and an on demand channel is
+  started (it closes when nobody comes).
+- **Updates page**: no false "the update did not finish" while an update still runs (the panel restarts on the new
+  version before its streaming engine switched).
+
 ## 1.6.40
 
 ### Changed

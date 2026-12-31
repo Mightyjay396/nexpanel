@@ -1616,8 +1616,10 @@ after_write1(<<"streams">>, Op, Obj = #{<<"id">> := Id}) ->
     spawn(fun() -> catch np_epgmatch:match_streams([Id]) end),
     _ = (maps:get(<<"sync_name">>, Obj, false) =:= true orelse maps:get(<<"sync_logo">>, Obj, false) =:= true) andalso
         spawn(fun() -> catch np_providers:sync_stream(Id) end) =/= x,
-    Mode = case Op of update -> restart_mode(erase(np_restart_on_edit)); _ -> #{} end,
-    ctrl_all("/control", Mode#{<<"action">> => <<"reload">>, <<"id">> => Id});
+    case Op of
+        update -> restart_on_edit(Id, erase(np_restart_on_edit));
+        _ -> ctrl_all("/control", #{<<"action">> => <<"reload">>, <<"id">> => Id})
+    end;
 after_write1(<<"categories">>, _, #{<<"id">> := Id, <<"epg_source_id">> := S}) when is_integer(S) ->
     spawn(fun() -> catch np_epgmatch:match_category(Id), np_cache:bump() end);
 %% a new guide (or a new address / offset) is loaded right away
@@ -1651,6 +1653,14 @@ after_write1(<<"api_codes">>, _, _) -> np_apicodes:invalidate();
 after_write1(<<"resellers">>, create, #{<<"id">> := Id}) ->
     np_db:q("UPDATE users SET api_key = $1 WHERE id = $2 AND api_key = ''", [np_apikeys:new_key(), Id]);
 after_write1(_, _, _) -> ok.
+
+%% Restart on edit ticked (XUI): the new settings, then like the Restart button: a stopped channel starts again and a
+%% channel not playing on its servers is started (an on demand one closes when nobody comes)
+restart_on_edit(Id, true) ->
+    np_db:q("UPDATE streams SET stopped = false WHERE id = $1 AND stopped", [Id]),
+    ctrl_all("/control", #{<<"action">> => <<"reload">>, <<"id">> => Id, <<"restart">> => <<"never">>}),
+    ctrl_all("/control", #{<<"action">> => <<"restart">>, <<"id">> => Id});
+restart_on_edit(Id, R) -> ctrl_all("/control", (restart_mode(R))#{<<"action">> => <<"reload">>, <<"id">> => Id}).
 
 before_delete(Res, Ids) ->
     _ = lists:member(Res, ?CATALOG) andalso np_cache:bump() =:= ok,

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,7 +25,8 @@ import (
 
 // Transcode in Go (beta), with or without a logo on the picture (logoworker.go does the picture work): one child
 // process per channel, shared by all its viewers; the channel's own size / quality / frame rate apply.
-// CPU guards: the child runs on at most logo_max_cores cores at a low priority (nice 10); a picture above logo_max_height
+// CPU guards: the child runs on at most logo_max_cores cores (0 = automatic: what the picture needs, at most half of the
+// server's cores) at a low priority (nice 10); a picture above logo_max_height
 // is made smaller to it; when the child falls behind the live picture or the server CPU passes logo_cpu_stop_pct the logo is
 // dropped and the channel plays as it comes (never stopped), then tried again later. A relayed copy (server tree,
 // update handover) already carries the parent's logo and passes as it is.
@@ -110,7 +112,19 @@ func (s Settings) logoCores() int {
 	if s.LogoMaxCores > 0 {
 		return s.LogoMaxCores
 	}
-	return 2
+	return logoAutoCores()
+}
+
+// logoAutoCores: Automatic, half of the server's cores (at least 2): the worker only keeps busy the ones its picture
+// needs (an old 2.6 GHz Xeon: about 16 for a 1080p 50 fps channel made 720p, 8 at 25-30 fps), at a low priority
+func logoAutoCores() int { return max(2, runtime.NumCPU()/2) }
+
+// logoCoresNote: why a channel falls behind, with what can help
+func logoCoresNote() string {
+	if n := cfg().LogoMaxCores; n > 0 {
+		return fmt.Sprintf("limited to %d cores in Settings > Transcode: raise it, or lower the resolution or the frame rate", n)
+	}
+	return fmt.Sprintf("it may use up to %d cores here (half of the server): lower the resolution or the frame rate", logoAutoCores())
 }
 
 func (s Settings) logoMaxH() int {
@@ -405,9 +419,9 @@ watch:
 			p.mu.Unlock()
 			switch {
 			case ovfl:
-				why = "the server cannot encode this channel fast enough"
+				why = "the server cannot encode this channel fast enough (" + logoCoresNote() + ")"
 			case lagging.Load() >= 2:
-				why = "the logo picture fell behind the live picture"
+				why = "the transcoded picture fell behind the live picture (" + logoCoresNote() + ")"
 			case float64(hostCPU.Load())/10 >= cfg().logoCPUStop():
 				why = fmt.Sprintf("server CPU above %.0f%%", cfg().logoCPUStop())
 			}

@@ -108,7 +108,7 @@ func (a *scaleAxes) plane(dst, src []byte, stride, x0, y0 int, tmp []byte) {
 
 // bands: rows 0..n split over the worker's cores
 func bands(n int, f func(a, b int)) {
-	k := min(runtime.GOMAXPROCS(0), 4, max(n/32, 1))
+	k := min(runtime.GOMAXPROCS(0), 16, max(n/32, 1))
 	if k <= 1 {
 		f(0, n)
 		return
