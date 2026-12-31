@@ -8,7 +8,8 @@ import { DataTable, nextSort, useLookups } from "../Resource";
 import { LookupSelect, Pager } from "../Filters";
 import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "../ui";
 import { FORMATS } from "./Business";
-import { KINDS, RENEW_SETS, ago, buildBody, fieldOf, keyLabel, missing, newChange, renewing, sentence, show } from "./massFields";
+import { AUDIO_MODES, KINDS, RENEW_SETS, SUB_MODES, ago, buildBody, fieldOf, keyLabel, missing, newChange, renewing, sentence, show } from "./massFields";
+import { AUDIO_FORMATS } from "./Tracks";
 import { AutoRestartField } from "./AutoRestart";
 import { CountrySelect } from "../countries";
 import { useUrlTab } from "../urlAction";
@@ -56,7 +57,35 @@ const MODES = {
   list: [["add", "Add to"], ["remove", "Remove from"], ["replace", "Only these"]],
   expiry: [["extend", "Add days"], ["renew", "Renew with a package"], ["date", "Set a date"], ["never", "Never expires"]],
   tmdb: [["fill", "Fill the empty info"], ["replace", "Replace with TMDB"]],
+  audio: AUDIO_MODES,
+  subs: SUB_MODES,
+  overlay: [["copy", "Copy from a channel"], ["off", "Turn off"]],
 };
+const MODED = ["expiry", "list", "tmdb", "audio", "subs", "overlay"];
+
+function AudioRule({ c, set, tid }) {
+  if (c.mode !== "rule") return null;
+  const put = (p) => set({ value: { ...c.value, ...p } });
+  return (
+    <div className="grid sm:grid-cols-2 gap-2" data-testid={`${tid}-rule`}>
+      <Input value={c.value.langs} onChange={(e) => put({ langs: e.target.value })} placeholder="Languages: fra, eng (empty = any)" data-testid={`${tid}-langs`} />
+      <Select value={c.value.fmt} onChange={(e) => put({ fmt: e.target.value })} options={AUDIO_FORMATS.map(([value, label]) => ({ value, label }))} data-testid={`${tid}-format`} />
+      <Toggle checked={c.value.ad} onChange={(ad) => put({ ad })} label="Also send the described tracks (AD)" testid={`${tid}-ad`} />
+    </div>
+  );
+}
+
+function TreeEditor({ c, set, lookups, tid }) {
+  const srv = (lookups.servers || []).map((x) => ({ value: x.id, label: x.name }));
+  const put = (p) => set({ value: { ...c.value, ...p } });
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400" data-testid={tid}>
+      <div className="w-48"><Select value={c.value.server || ""} placeholder="Server…" options={srv} onChange={(e) => put({ server: e.target.value ? Number(e.target.value) : undefined })} data-testid={`${tid}-server`} /></div>
+      <span>takes the channel from</span>
+      <div className="w-48"><Select value={c.value.parent} options={[{ value: 0, label: "The source" }, ...srv.filter((x) => x.value !== c.value.server)]} onChange={(e) => put({ parent: Number(e.target.value) })} data-testid={`${tid}-parent`} /></div>
+    </div>
+  );
+}
 
 function ExpiryEditor({ c, set, lookups, tid }) {
   const pk = (lookups.packages || []).filter((p) => !p.is_trial && p.enabled !== false);
@@ -75,7 +104,7 @@ function ExpiryEditor({ c, set, lookups, tid }) {
 function ChangeEditor({ kind, c, set, lookups }) {
   const f = fieldOf(kind, c.key);
   const tid = `mass-value-${c.key}`;
-  const modes = f.type === "expiry" || f.type === "list" || f.type === "tmdb" || (f.rel && MODES[f.type]) ? MODES[f.type] : null;
+  const modes = MODED.includes(f.type) || (f.rel && MODES[f.type]) ? MODES[f.type] : null;
   return (
     <div className="space-y-2">
       {modes && <Segmented value={c.mode} options={modes} onChange={(mode) => set({ mode, ...(f.type === "expiry" ? { value: { extend: 30, date: null, never: null, renew: null }[mode] } : {}) })} testid={`${tid}-mode`} />}
@@ -92,6 +121,11 @@ function ChangeEditor({ kind, c, set, lookups }) {
       {f.type === "list" && c.mode === "replace" && <p className="text-[11px] text-amber-300/90">Removed from every other {f.label.toLowerCase().replace(/s$/, "")}{c.value.length ? "" : " (none picked: removed from all)"}.</p>}
       {f.type === "expiry" && <ExpiryEditor c={c} set={set} lookups={lookups} tid={tid} />}
       {f.type === "restart" && <AutoRestartField value={c.value} onChange={(value) => set({ value })} testid={tid} />}
+      {f.type === "audio" && <AudioRule c={c} set={set} tid={tid} />}
+      {f.type === "subs" && c.mode === "rule" && <Input value={c.value} onChange={(e) => set({ value: e.target.value })} placeholder="Languages: fra, eng" data-testid={`${tid}-langs`} />}
+      {f.type === "tree" && <TreeEditor c={c} set={set} lookups={lookups} tid={tid} />}
+      {f.type === "overlay" && c.mode === "copy" && <LookupSelect className="w-72" endpoint="/admin/streams" query={{ stream_type: "live" }} placeholder="Pick the channel to copy from" value={c.value || ""} onChange={(x) => set({ value: x ? Number(x) : undefined })} testid={tid} />}
+      {f.type === "overlay" && c.mode === "off" && <p className="text-[11px] text-slate-400">The channels play their source as it is (no transcode).</p>}
       {f.type === "series" && <LookupSelect className="w-72" endpoint="/admin/series" placeholder="Pick the series" value={c.value || ""} onChange={(x) => set({ value: x ? Number(x) : undefined })} testid={tid} />}
     </div>
   );
@@ -246,9 +280,10 @@ function Impact({ items }) {
   );
 }
 
-function Sample({ kind, pv, lookups }) {
+function Sample({ kind, pv, lookups, changes }) {
   if (!pv?.sample?.length) return null;
-  const diff = (s) => Object.keys(s.after).filter((k) => k !== "id" && k !== "server_tree" && JSON.stringify(s.before[k]) !== JSON.stringify(s.after[k]));
+  const tree = changes.some((c) => c.key === "tree");
+  const diff = (s) => Object.keys(s.after).filter((k) => k !== "id" && (tree || k !== "server_tree") && JSON.stringify(s.before[k]) !== JSON.stringify(s.after[k]));
   return (
     <div className="rounded-md border border-white/10 overflow-hidden" data-testid="mass-sample">
       <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-slate-500 bg-side/80 border-b border-white/10">Before → after{pv.count > pv.sample.length ? ` · first ${pv.sample.length} of ${pv.count}` : ""}</div>
@@ -278,7 +313,7 @@ function StepCheck({ kind, it, changes, lookups, pv, pvBusy, apply, restart, set
           <ul className="space-y-0.5 text-[11px] text-slate-400 list-disc pl-4" data-testid="mass-summary-list">{changes.map((c) => <li key={c.key}>{sentence(kind, c, lookups)}</li>)}</ul>
           {pvBusy && !pv && <p className="text-[11px] text-slate-500">Checking…</p>}
           {pv?.error && <p className="text-[11px] text-rose-300" data-testid="mass-preview-error">{pv.error}</p>}
-          {pv && !pv.error && <><Impact items={pv.impact} /><Sample kind={kind} pv={pv} lookups={lookups} /></>}
+          {pv && !pv.error && <><Impact items={pv.impact} /><Sample kind={kind} pv={pv} lookups={lookups} changes={changes} /></>}
         </>
       )}
       {kind === "streams" && (

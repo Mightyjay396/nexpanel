@@ -111,16 +111,17 @@ function Available({ d, running, busy, onUpdate, onLater }) {
       <Card className="p-5 space-y-4 border-blue-500/30" data-testid="updates-available-card">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-blue-200"><CircleArrowUp className="w-5 h-5" /><span className="font-mono text-[15px] font-semibold" data-testid="updates-available-title">NexPanel {r.version} is available</span></div>
+            <div className="flex items-center gap-2 text-blue-200"><CircleArrowUp className="w-5 h-5" /><span className="font-mono text-[15px] font-semibold" data-testid="updates-available-title">{d.main_behind ? `The update to NexPanel ${r.version} did not finish` : `NexPanel ${r.version} is available`}</span></div>
             <div className="mt-1 text-[11px] text-slate-500">{r.name !== r.tag ? `${r.name} · ` : ""}Published {fmt.date(r.published_at)}
               {r.url && <a href={r.url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-blue-300 hover:underline" data-testid="updates-release-link">Release page <ExternalLink className="w-3 h-3" /></a>}
             </div>
           </div>
           <div className="flex gap-2">
             <Button variant="primary" icon={CircleArrowUp} disabled={blocked} loading={busy === "start"} onClick={onUpdate} data-testid="updates-start-btn">Update now</Button>
-            <Button icon={Clock} disabled={running} loading={busy === "later"} onClick={onLater} data-testid="updates-later-btn">Later</Button>
+            {!d.main_behind && <Button icon={Clock} disabled={running} loading={busy === "later"} onClick={onLater} data-testid="updates-later-btn">Later</Button>}
           </div>
         </div>
+        {d.main_behind && <div className="text-[11px] text-amber-300" data-testid="updates-main-behind">The streaming engine of the main server did not switch to {r.version}. Update now runs it again on the main server first; the other servers are updated after it.</div>}
         {d.snoozed && <div className="text-[11px] text-slate-400" data-testid="updates-snoozed">Postponed: the reminder in the top bar comes back tomorrow. You can still update from here at any time.</div>}
         {!r.has_files && <div className="text-[11px] text-amber-300" data-testid="updates-no-files">The files of this release are still being prepared on GitHub. Check again in a few minutes.</div>}
         <Notes text={r.notes} />

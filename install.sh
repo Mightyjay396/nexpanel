@@ -564,7 +564,6 @@ for f in profile lang; do
   [ -f $ROOT/ministra/$f.json ] || install -o nexpanel -g nexpanel -m 644 "$R/deploy/ministra_$f.json" $ROOT/ministra/$f.json
 done
 install -d $ROOT/src/deploy && install -m 755 "$R/deploy/importdb.sh" $ROOT/src/deploy/importdb.sh
-echo "$NEW_VERSION" > $ROOT/VERSION
 
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q 'Status: active'; then
   ufw allow "$NP_EDGE_PORT"/tcp >/dev/null; ufw allow "${NP_TLS_PORT:-443}"/tcp >/dev/null
@@ -602,10 +601,18 @@ if ! curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || ! np_pag
 fi
 if [ "$STREAM_CHANGED" = 1 ] && systemctl is-active -q nexpanel-stream && np_can_handover nexpanel-stream; then
   say "Streaming engine: seamless switch (viewers stay connected; the previous engine keeps the others up to 1 h)"
+  TH=$(date +%s)
   if ! np_handover nexpanel-stream; then
-    [ -f $ROOT/bin/nexstream.prev ] && cp -p $ROOT/bin/nexstream.prev $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream
-    if [ -f $ROOT/bin/nexstream.build.prev ]; then cp -p $ROOT/bin/nexstream.build.prev $ROOT/bin/nexstream.build; else rm -f $ROOT/bin/nexstream.build; fi
-    die "the new streaming engine did not take over: the previous one keeps serving every viewer (nothing was cut). journalctl -u nexpanel-stream -n 80"
+    # an engine started without the internal key in its environment (it gets it from the panel's core) and older than
+    # 1.6.39 cannot hand over its viewers: the new engine is started in its place
+    if journalctl -u nexpanel-stream --since "@$TH" --no-pager 2>/dev/null | grep -q 'previous engine did not hand over (peer engine answered 403)'; then
+      warn "the running streaming engine could not hand over its viewers (started without the internal key): restarting it on the new version, its viewers reconnect in a few seconds"
+      systemctl restart nexpanel-stream
+    else
+      [ -f $ROOT/bin/nexstream.prev ] && cp -p $ROOT/bin/nexstream.prev $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream
+      if [ -f $ROOT/bin/nexstream.build.prev ]; then cp -p $ROOT/bin/nexstream.build.prev $ROOT/bin/nexstream.build; else rm -f $ROOT/bin/nexstream.build; fi
+      die "the new streaming engine did not take over: the previous one keeps serving every viewer (nothing was cut). journalctl -u nexpanel-stream -n 80"
+    fi
   fi
 elif [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then
   [ "$STREAM_CHANGED" = 1 ] && say "Streaming engine: restarted (the next updates switch it without cutting viewers)"
@@ -613,6 +620,9 @@ elif [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then
 else
   say "Streaming engine: unchanged in this version, left running (channels stay connected to their sources)"
 fi
+# the version is written once the panel AND its engine run it: after a stopped update the panel runs this update again
+# (Updates page) before it touches any other server, which gets the engine of the main server
+echo "$NEW_VERSION" > $ROOT/VERSION
 
 # ---- SSH guard (Security center): a root copy of the engine that reads the SSH logins and blocks brute force
 # in its own firewall table (fail2ban, ufw and the other tables are left alone); stopping it removes the table ----

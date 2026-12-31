@@ -148,6 +148,12 @@ status_sql(A, <<"expired">>) -> A ++ ".expires_at < now()";
 status_sql(A, <<"trial">>) -> A ++ ".is_trial";
 status_sql(A, <<"expiring">>) -> A ++ ".expires_at > now() AND " ++ A ++ ".expires_at <= now() + interval '14 days'";
 status_sql(A, <<"ministra">>) -> "EXISTS (SELECT 1 FROM devices d WHERE d.line_id = " ++ A ++ ".id AND d.kind = 'mag')";
+%% Online now (XUI): at least one live connection
+status_sql(A, <<"online">>) ->
+    case np_live:online_lines() of
+        [] -> "FALSE";
+        Ls -> A ++ ".id = ANY('{" ++ string:join([integer_to_list(L) || L <- Ls], ",") ++ "}'::bigint[])"
+    end;
 status_sql(_, _) -> none.
 
 where_sql({W, P}) -> {case W of [] -> "TRUE"; _ -> string:join(lists:reverse(W), " AND ") end, P}.

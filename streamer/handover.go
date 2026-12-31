@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -129,6 +130,7 @@ func handoverInit() {
 			inherit[name] = os.NewFile(uintptr(3+i), name)
 		}
 	}
+	takeKey()
 	os.Unsetenv("NP_HANDOVER_PEER")
 	os.Unsetenv("NP_HANDOVER_FDS")
 	if peerPath != "" {
@@ -185,6 +187,33 @@ func takeInherited(name string) *os.File {
 	f := inherit[name]
 	delete(inherit, name)
 	return f
+}
+
+// keyPipe: the internal key for the new engine through a pipe it inherits (never its environment): an engine without the
+// key in its environment gets it from the panel's core, the new one needs it to talk to this one before it serves
+func keyPipe() *os.File {
+	k := curKey()
+	if k == "" {
+		return nil
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil
+	}
+	w.Write([]byte(k))
+	w.Close()
+	return r
+}
+
+// takeKey: the new engine reads the key handed over by the previous one
+func takeKey() {
+	f := takeInherited("key")
+	if f == nil {
+		return
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, 1024))
+	f.Close()
+	setKey(strings.TrimSpace(string(b)))
 }
 
 // listenTCP opens addr, or takes the socket handed over by the previous engine
@@ -389,6 +418,9 @@ func startHandover() {
 		return
 	}
 	files, names := listenerFiles()
+	if f := keyPipe(); f != nil {
+		files, names = append(files, f), append(names, "key")
+	}
 	cmd := exec.Command(binPath())
 	cmd.Env = append(envWithout("NP_HANDOVER_PEER", "NP_HANDOVER_FDS"), "NP_HANDOVER_PEER="+mySock, "NP_HANDOVER_FDS="+strings.Join(names, ","))
 	cmd.ExtraFiles = files

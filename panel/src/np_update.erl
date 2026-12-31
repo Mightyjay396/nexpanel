@@ -84,7 +84,7 @@ info() ->
     L = latest(),
     fresh(L),
     Tag = maps:get(<<"tag">>, L, undefined),
-    New = Tag =/= undefined andalso newer(Tag, Cur),
+    New = main_new(Tag, Cur),
     Srv = [server(S, Cur) || S <- np_db:rows("SELECT id, name, role FROM servers ORDER BY id <> 1, role = 'proxy', id", [])],
     Later = later(),
     Job = last_job(),
@@ -97,6 +97,7 @@ info() ->
       <<"updater">> => filelib:is_regular(?UPDATER),
       <<"update_available">> => New,
       <<"servers_behind">> => length([S || #{<<"outdated">> := true} = S <- Srv]),
+      <<"main_behind">> => New andalso not newer(Tag, Cur),
       <<"snoozed">> => New andalso maps:get(<<"tag">>, Later, undefined) =:= Tag andalso maps:get(<<"until">>, Later, 0) > np_util:now(),
       <<"servers">> => Srv,
       <<"job">> => Job,
@@ -248,7 +249,7 @@ prepare(By) ->
     Cur = np_api:version(),
     L = latest(),
     Tag = maps:get(<<"tag">>, L, undefined),
-    MainNew = Tag =/= undefined andalso newer(Tag, Cur),
+    MainNew = main_new(Tag, Cur),
     MainNew andalso maps:get(<<"has_files">>, L, false) =/= true andalso
         throw({error, <<"This release has no NexPanel files yet: try again in a few minutes">>}),
     MainNew andalso not filelib:is_regular(?UPDATER) andalso
@@ -268,12 +269,27 @@ prepare(By) ->
     is_integer(Id) orelse throw({error, <<"An update is already running">>}),
     case MainNew of
         true ->
+            newer(Tag, Cur) orelse jlog(Id, ["The last update of the main server to ", Target, " did not finish: it is run again first"]),
             jlog(Id, ["Update to ", Target, " started by ", By, ": main server first, then ", integer_to_binary(length(Srv)), " server(s) one by one"]),
             request(Id, Tag);
         false ->
             jlog(Id, ["Main server already on ", Cur, ": updating ", integer_to_binary(length(Srv)), " server(s) one by one (started by ", By, ")"])
     end,
     {ok, Id}.
+
+%% the main server is updated: a newer release, or the same one when its last update stopped half way
+main_new(undefined, _) -> false;
+main_new(Tag, Cur) -> newer(Tag, Cur) orelse (vsn(Tag) =:= Cur andalso main_behind()).
+
+%% the installer writes VERSION once the panel AND its streaming engine run it: older than the running panel = the
+%% last update stopped (e.g. the engine did not switch) and the main's engine file may still be the previous one
+main_behind() ->
+    case file:read_file("/opt/nexpanel/VERSION") of
+        {ok, B} ->
+            F = string:trim(B),
+            re:run(F, "^[0-9]+\\.[0-9]+\\.[0-9]+$", [{capture, none}]) =:= match andalso newer(np_api:version(), F);
+        _ -> false
+    end.
 
 %% load balancers first, then proxy servers; servers already on the target version are left alone
 outdated(Target) ->
@@ -341,7 +357,13 @@ status_file() ->
 servers(#{<<"id">> := Id, <<"version">> := V, <<"servers">> := L}) ->
     case [S || #{<<"state">> := St} = S <- L, St =:= <<"pending">> orelse St =:= <<"updating">>] of
         [] -> finish(Id, L);
-        [S | _] -> one(Id, V, S)
+        [S | _] ->
+            %% never the engine of a main server whose own update stopped: it may still be the previous one
+            case main_behind() of
+                true -> fail(Id, ["The update of the main server to ", V, " did not finish (its streaming engine did not switch): "
+                                  "the other servers were not touched. Click Update to finish it first"]);
+                false -> one(Id, V, S)
+            end
     end.
 
 one(Id, V, #{<<"id">> := Sid, <<"name">> := Name}) ->

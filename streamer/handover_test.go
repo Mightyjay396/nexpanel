@@ -50,3 +50,18 @@ func TestListenTCPTakesInherited(t *testing.T) {
 	}
 	l2.Close()
 }
+
+func TestKeyHandedToNewEngine(t *testing.T) {
+	defer keyV.Store("")
+	keyV.Store("pushedkey1234567890abcdef")
+	f := keyPipe()
+	if f == nil {
+		t.Fatal("no key pipe")
+	}
+	inherit["key"] = f
+	keyV.Store("")
+	takeKey()
+	if curKey() != "pushedkey1234567890abcdef" || inherit["key"] != nil {
+		t.Fatalf("key not handed over: %q", curKey())
+	}
+}

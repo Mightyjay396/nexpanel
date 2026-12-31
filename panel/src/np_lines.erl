@@ -1123,8 +1123,21 @@ with_active(J, Geo) ->
     Rows = maps:get(<<"rows">>, M, []),
     Ids = [maps:get(<<"id">>, R) || R <- Rows],
     Counts = np_live:counts(Ids),
-    Live = case Geo of true -> np_live:peek(Ids); false -> [null || _ <- Ids] end,
-    np_util:enc(M#{<<"rows">> => [dns(R#{<<"active_cons">> => C, <<"live">> => L}) || {R, C, L} <- lists:zip3(Rows, Counts, Live)]}).
+    {Live, Wa} = case Geo of true -> {np_live:peek(Ids), watching(Ids)}; false -> {[null || _ <- Ids], [[] || _ <- Ids]} end,
+    np_util:enc(M#{<<"rows">> => [dns(R#{<<"active_cons">> => C, <<"live">> => L, <<"watching">> => W})
+                                  || {R, C, {L, W}} <- lists:zip3(Rows, Counts, lists:zip(Live, Wa))]}).
+
+%% what each line watches now (XUI Manage Lines): channel / movie / episode, server, seconds since it started
+watching(Ids) ->
+    Ws = np_live:watching(Ids),
+    Srv = case lists:append(Ws) of
+              [] -> #{};
+              _ -> maps:from_list([{I, N} || #{<<"id">> := I, <<"name">> := N} <- np_db:rows("SELECT id, name FROM servers", [])])
+          end,
+    Now = np_util:now(),
+    [[#{<<"type">> => maps:get(<<"type">>, C, <<>>), <<"name">> => maps:get(<<"content_name">>, C, <<>>), <<"fmt">> => maps:get(<<"fmt">>, C, <<>>),
+        <<"server">> => maps:get(np_util:int(maps:get(<<"node">>, C, 1), 1), Srv, null),
+        <<"secs">> => max(0, Now - np_util:int(maps:get(<<"started">>, C, Now), Now))} || C <- lists:sublist(W, 5)] || W <- Ws].
 
 %% the reseller's own domain as a full address (scheme and port) for its lines' playlist links
 dns(#{<<"owner_dns">> := D} = R) when is_binary(D), D =/= <<>> -> R#{<<"owner_dns">> => np_reseller:dns_base(D)};

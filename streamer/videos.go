@@ -218,7 +218,7 @@ var clipClient = &http.Client{Timeout: 10 * time.Minute}
 
 func fetchClip(kind string) ([]byte, error) {
 	req, _ := http.NewRequest("GET", panelLinkAddr()+"/internal/video/"+kind, nil)
-	req.Header.Set("X-Np-Key", key)
+	req.Header.Set("X-Np-Key", curKey())
 	resp, err := panelHTTP(clipClient).Do(req)
 	if err != nil {
 		return nil, err

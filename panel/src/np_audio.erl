@@ -87,6 +87,8 @@ set_rules(B) ->
                 C <- [two(string:lowercase(str(maps:get(<<"code">>, L, <<>>), <<>>)))], re:run(C, "^[a-z]{2,3}$", [{capture, none}]) =:= match],
     R = #{<<"langs">> => Langs, <<"single">> => maps:get(<<"single">>, B, true) =/= false, <<"auto">> => maps:get(<<"auto">>, B, true) =/= false,
           <<"series">> => maps:get(<<"series">>, B, true) =/= false,
+          %% a series gets another language's version only when every episode has that language
+          <<"series_full">> => maps:get(<<"series_full">>, B, false) =:= true,
           <<"keep">> => code(maps:get(<<"keep">>, B, <<>>)),
           %% a track without a language (or an unreadable one) counts as this language ("" = none)
           <<"untagged">> => code(maps:get(<<"untagged">>, B, <<>>)),

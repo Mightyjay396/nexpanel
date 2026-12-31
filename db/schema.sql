@@ -1672,6 +1672,15 @@ BEGIN
   END IF;
   -- the language that keeps the current entry (favourites, history), else the file's default track
   UPDATE np_ap SET langs = keep || array_remove(langs, keep) WHERE keep <> '' AND keep = ANY(langs) AND langs[1] <> keep;
+  -- "Complete series only": another language's version only when every episode has it (one made stays when a new
+  -- episode does not have it yet)
+  IF k = 'series' AND coalesce((rules->>'series_full')::boolean, false) THEN
+    UPDATE np_ap a SET langs = a.langs[1:1] || ARRAY(SELECT l FROM unnest(a.langs[2:]) WITH ORDINALITY u(l, o)
+        WHERE EXISTS (SELECT 1 FROM series c WHERE c.audio_of = a.id AND c.audio_lang = l)
+           OR NOT EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = a.id AND e.audio_of IS NULL
+                          AND NOT l = ANY(np_audio_langs(e.audio_tracks, codes, np_audio_wu(e.watch_folder_id, untag)))) ORDER BY o)
+    WHERE cardinality(a.langs) > 1;
+  END IF;
   UPDATE np_ap SET langs = '{}' WHERE cardinality(langs) = 1 AND NOT single;
   IF k = 'movie' THEN
     -- a language another file of the same movie already has (another watch folder): no copy in it, that file's movie

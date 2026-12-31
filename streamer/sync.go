@@ -96,7 +96,7 @@ func syncLoop() {
 func syncSession(u string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: panelHTTP(http.DefaultClient), HTTPHeader: http.Header{"X-Np-Key": {key}},
+	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: panelHTTP(http.DefaultClient), HTTPHeader: http.Header{"X-Np-Key": {curKey()}},
 		CompressionMode: websocket.CompressionContextTakeover})
 	if err != nil {
 		return err

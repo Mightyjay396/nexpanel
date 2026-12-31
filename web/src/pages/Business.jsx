@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ResellerApiKey } from "./ApiKeys";
-import { Coins, Link2, CalendarPlus, KeyRound, Layers, Lock, StickyNote } from "lucide-react";
+import { Clapperboard, Coins, Film, History, Link2, CalendarPlus, KeyRound, Layers, Lock, Radio, StickyNote } from "lucide-react";
 import { api, fmt, lineStatus } from "../api";
 import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
@@ -15,7 +15,7 @@ export const FORMATS = [{ value: "ts", label: "MPEG-TS" }, { value: "m3u8", labe
 export const dnsBase = (d) => { const x = d.trim().replace(/\/+$/, ""); return /:\/\//.test(x) ? x : `http://${x}`; };
 export const m3uFor = (base, l) => `${base}/get.php?username=${encodeURIComponent(l.username)}&password=${encodeURIComponent(l.password)}&type=m3u_plus&output=ts`;
 export const m3uUrl = (base, l) => m3uFor(l.owner_dns ? dnsBase(l.owner_dns) : base, l);
-export const LINE_STATUS = [["active", "Active"], ["disabled", "Disabled"], ["expired", "Expired"], ["trial", "Trial"], ["ministra", "Ministra (MAG)"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label }));
+export const LINE_STATUS = [["online", "Online now"], ["active", "Active"], ["disabled", "Disabled"], ["expired", "Expired"], ["trial", "Trial"], ["ministra", "Ministra (MAG)"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label }));
 // Manage Lines: the MAG boxes' lines are on the MAG page only (like XUI)
 export const LIST_STATUS = LINE_STATUS.filter((s) => s.value !== "ministra");
 export const NO_BOXES = { boxes: "hide" };
@@ -83,6 +83,33 @@ export function OnlineDot({ r }) {
   );
 }
 
+// Manage Lines > Watching now (XUI): what the line plays now, the newest connections first in the Connections page
+const KIND_ICON = { live: Radio, movie: Film, series: Clapperboard, timeshift: History };
+const KIND_NAME = { live: "Live", movie: "Movie", series: "Episode", timeshift: "Timeshift" };
+function Watching({ r }) {
+  const w = r.watching || [];
+  if (!w.length) return <span className="text-slate-600" data-testid={`line-watching-${r.id}`}>—</span>;
+  const more = Math.max(r.active_cons || 0, w.length) - Math.min(2, w.length);
+  return (
+    <div className="leading-tight space-y-0.5 max-w-[240px]" data-testid={`line-watching-${r.id}`}>
+      {w.slice(0, 2).map((c, i) => { const I = KIND_ICON[c.type] || Radio; return (
+        <div key={i} className="flex items-center gap-1.5 min-w-0" title={[`${KIND_NAME[c.type] || c.type}: ${c.name || "?"}`, c.server, fmt.dur(c.secs)].filter(Boolean).join(" · ")} data-testid={`line-watching-${r.id}-${i}`}>
+          <I className="w-3 h-3 shrink-0 text-emerald-300" />
+          <span className="truncate text-[11px] text-slate-200">{c.name || "—"}</span>
+          <span className="shrink-0 font-mono text-[10px] text-slate-500">{fmt.dur(c.secs)}</span>
+        </div>); })}
+      {more > 0 && <Go to={`/connections?line_id=${r.id}`} testid={`line-watching-more-${r.id}`} className="text-[10px] text-blue-300">+{more} more</Go>}
+    </div>
+  );
+}
+
+function Conns({ r, link }) {
+  const n = r.active_cons ?? 0;
+  const body = <><span className={n ? "text-emerald-300" : "text-slate-500"}>{n}</span><span className="text-slate-600">/{r.max_connections}</span></>;
+  if (!link || !n) return <span className="font-mono" data-testid={`line-conns-${r.id}`}>{body}</span>;
+  return <Go to={`/connections?line_id=${r.id}`} testid={`line-conns-${r.id}`} className="font-mono">{body}</Go>;
+}
+
 export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers?open=${r.owner_id}` : null), geo = true) => [
   { key: "username", label: "Username", sort: true, render: (r) => (
     <div className="min-w-0">
@@ -98,8 +125,8 @@ export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers
   ...(showOwner ? [{ key: "owner_name", label: "Owner", render: (r) => <Go to={ownerLink(r)} testid={`line-owner-${r.id}`} className="text-slate-400">{r.owner_name || "Admin"}</Go> }] : []),
   { key: "package_name", label: "Package", render: (r) => <Go to={showOwner === true && r.package_id ? `/packages?open=${r.package_id}` : null} testid={`line-package-${r.id}`} className="text-slate-400">{r.package_name || "—"}</Go> },
   { key: "expires_at", label: "Expires", sort: true, render: (r) => <span className="font-mono" data-testid={`line-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
-  { key: "conns", label: "Conn.", render: (r) => <span className="font-mono"><span className={r.active_cons ? "text-emerald-300" : "text-slate-500"}>{r.active_cons ?? 0}</span><span className="text-slate-600">/{r.max_connections}</span></span> },
-  ...(geo ? [{ key: "live", label: "IP / ISP", sortKey: "last_ip", render: (r) => <LineGeo r={r} /> }] : []),
+  { key: "conns", label: "Conn.", render: (r) => <Conns r={r} link={geo} /> },
+  ...(geo ? [{ key: "watching", label: "Watching now", render: (r) => <Watching r={r} /> }, { key: "live", label: "IP / ISP", sortKey: "last_ip", render: (r) => <LineGeo r={r} /> }] : []),
   { key: "last_seen", label: "Last seen", render: (r) => <span className="font-mono text-slate-500">{fmt.dateTime(r.last_seen)}</span> },
 ];
 

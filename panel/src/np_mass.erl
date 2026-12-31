@@ -12,24 +12,25 @@ page(R) -> R.
 fields(<<"streams">>) ->
     [{category_id, "bigint"}, {enabled, "boolean"}, {always_on, "boolean"}, {proxy_id, "bigint"}, {user_agent, "text"}, {headers, "text"},
      {tv_archive, "boolean"}, {tv_archive_days, "int"}, {archive_server_id, "bigint"}, {tree_fallback, "boolean"}, {epg_source_id, "bigint"},
-     {epg_lang, "text"}, {notes, "text"}, {auto_restart, "jsonb"}, {sync_name, "boolean"}, {sync_logo, "boolean"}];
+     {epg_lang, "text"}, {notes, "text"}, {auto_restart, "jsonb"}, {sync_name, "boolean"}, {sync_logo, "boolean"}, {logo, "text"}];
 fields(<<"movies">>) ->
     [{category_id, "bigint"}, {enabled, "boolean"}, {proxy_id, "bigint"}, {user_agent, "text"}, {headers, "text"}, {container, "text"},
-     {server_id, "bigint"}, {year, "int"}, {genre, "text"}, {direct_source, "boolean"}, {tmdb_language, "text"}];
-fields(<<"series">>) -> [{category_id, "bigint"}, {enabled, "boolean"}, {year, "int"}, {genre, "text"}, {tmdb_language, "text"}];
+     {server_id, "bigint"}, {year, "int"}, {genre, "text"}, {direct_source, "boolean"}, {tmdb_language, "text"}, {age_rating, "text"}, {country, "text"}];
+fields(<<"series">>) -> [{category_id, "bigint"}, {enabled, "boolean"}, {year, "int"}, {genre, "text"}, {tmdb_language, "text"}, {age_rating, "text"}, {country, "text"}];
 %% series_id / season: moves the episodes to another series / season
 fields(<<"episodes">>) -> [{enabled, "boolean"}, {container, "text"}, {proxy_id, "bigint"}, {server_id, "bigint"}, {direct_source, "boolean"},
                            {series_id, "bigint"}, {season, "int"}];
 fields(<<"lines">>) ->
     [{enabled, "boolean"}, {is_trial, "boolean"}, {max_connections, "int"}, {owner_id, "bigint"}, {package_id, "bigint"},
      {expires_at, "timestamptz"}, {allowed_formats, "text[]"}, {lock_ip, "text"}, {lock_ua, "text"}, {notes, "text"}, {force_proxy, "boolean"},
-     {forced_country, "text"}];
+     {forced_country, "text"}, {force_server_id, "bigint"}, {is_restreamer, "boolean"}, {isp_lock, "boolean"}, {admin_notes, "text"}, {contact, "text"}];
 fields(_) -> [].
 
 %% relative changes: numbers go up or down (never below the minimum), notes get one more line
 rel(<<"lines">>, <<"max_connections">>) -> {max_connections, {int, 1}};
 rel(<<"streams">>, <<"tv_archive_days">>) -> {tv_archive_days, {int, 0}};
 rel(R, <<"notes">>) when R =:= <<"lines">>; R =:= <<"streams">> -> {notes, text};
+rel(<<"lines">>, <<"admin_notes">>) -> {admin_notes, text};
 rel(_, _) -> none.
 
 label(<<"episodes">>) -> title;
@@ -95,9 +96,15 @@ plan(Res, B) ->
     Ds = deltas(Res, B),
     [err(<<(atom_to_binary(C))/binary, " is changed twice">>) || {C, _, _, _} <- Ds, lists:keymember(C, 1, Cols)],
     Bq = op(B, <<"bouquets">>),
-    Srv = case Res of <<"streams">> -> op(B, <<"servers">>); _ -> none end,
-    %% extra categories (movies / series), like the bouquets: add / remove / only these
-    Cat = case lists:member(Res, [<<"movies">>, <<"series">>]) of true -> op(B, <<"categories">>); false -> none end,
+    Srv = case lists:member(Res, [<<"streams">>, <<"movies">>, <<"episodes">>]) of true -> op(B, <<"servers">>); false -> none end,
+    %% extra categories, like the bouquets: add / remove / only these
+    Cat = case lists:member(Res, [<<"streams">>, <<"movies">>, <<"series">>]) of true -> op(B, <<"categories">>); false -> none end,
+    Trk = tracks_patch(Res, maps:get(<<"tracks">>, B, null)),
+    Tree = tree_op(Res, maps:get(<<"tree">>, B, null)),
+    Ov = overlay_op(Res, maps:get(<<"overlay">>, B, null)),
+    Srv =/= none andalso Res =/= <<"streams">> andalso lists:keymember(server_id, 1, Cols)
+        andalso err(<<"Change the servers or the file server, not both at once">>),
+    Srv =/= none andalso Tree =/= none andalso err(<<"Change the servers or the relay tree, not both at once">>),
     %% TMDB info, in the background after the edit: fill = only what is empty, replace = TMDB wins
     Tmdb = case {lists:member(Res, [<<"movies">>, <<"series">>, <<"episodes">>]), maps:get(<<"tmdb">>, B, null)} of
                {true, M2} when M2 =:= <<"fill">>; M2 =:= <<"replace">> ->
@@ -114,10 +121,35 @@ plan(Res, B) ->
                                    [package_id, max_connections, allowed_formats, expires_at, is_trial]))
         andalso err(<<"Renew with a package already sets the package, connections, formats, bouquets and expiry: remove those changes">>),
     (Cols =:= [] andalso Ds =:= [] andalso Bq =:= none andalso Srv =:= none andalso Ext =:= 0 andalso Rn =:= none
-     andalso Cat =:= none andalso Tmdb =:= none)
+     andalso Cat =:= none andalso Tmdb =:= none andalso Trk =:= none andalso Tree =:= none andalso Ov =:= none)
         andalso err(<<"Choose at least one change">>),
     #{res => Res, cols => Cols, deltas => Ds, bq => Bq, srv => Srv, ext => Ext, renew => Rn, cat => Cat, tmdb => Tmdb,
-      restart => maps:get(<<"restart_on_edit">>, B, undefined)}.
+      trk => Trk, tree => Tree, ov => Ov, restart => maps:get(<<"restart_on_edit">>, B, undefined)}.
+
+%% Map tab (quality, adaptive quality, audio, subtitles): only the parts sent change, in the engine's shape
+tracks_patch(<<"streams">>, M) when is_map(M), map_size(M) > 0 ->
+    P = maps:with([K || K <- [<<"video">>, <<"audio">>, <<"subs">>, <<"adaptive">>, <<"rs_all">>, <<"app_all">>], maps:is_key(K, M)], np_lines:tracks(M)),
+    map_size(P) > 0 orelse err(<<"Choose what to change in the Map">>),
+    P;
+tracks_patch(_, _) -> none.
+
+%% relay tree: this server takes the channel from that one (0 = from the source)
+tree_op(<<"streams">>, #{<<"server_id">> := S, <<"parent_id">> := P}) when is_integer(S), S > 0, is_integer(P), P >= 0, P =/= S ->
+    N = np_db:val("SELECT count(*) FROM servers WHERE id = ANY($1::bigint[]) AND role <> 'proxy'", [[S | [P || P > 0]]]),
+    N =:= 1 + min(P, 1) orelse err(<<"Unknown server">>),
+    {S, P};
+tree_op(<<"streams">>, null) -> none;
+tree_op(<<"streams">>, _) -> err(<<"Choose the server and where it takes the channel from">>);
+tree_op(_, _) -> none.
+
+%% Transcode in Go (beta): the settings of another channel, or off
+overlay_op(<<"streams">>, #{<<"mode">> := <<"off">>}) -> off;
+overlay_op(<<"streams">>, #{<<"mode">> := <<"copy">>, <<"from">> := F}) when is_integer(F) ->
+    np_db:val("SELECT count(*) FROM streams WHERE id = $1 AND stream_type = 'live'", [F]) =:= 1 orelse err(<<"Pick a live channel to copy from">>),
+    {copy, F};
+overlay_op(<<"streams">>, null) -> none;
+overlay_op(<<"streams">>, _) -> err(<<"Pick the channel to copy the transcode settings from">>);
+overlay_op(_, _) -> none.
 
 restart_sched(V) -> case np_autorestart:valid(V) of {ok, S} -> S; {error, M} -> err(M) end.
 
@@ -150,7 +182,9 @@ snap_cols(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext :=
     lists:usort([C || {C, _, _} <- Cols] ++ [C || {C, _, _, _} <- Ds] ++ [category_ids || maps:get(cat, Pl, none) =/= none]
                 ++ [bouquet_ids || Res =:= <<"lines">>, Bq =/= none]
                 ++ [admin_locked || Res =:= <<"lines">>, lists:keymember(enabled, 1, Cols)]
-                ++ lists:append([[server_ids, server_tree] || Srv =/= none])
+                ++ lists:append([[server_ids, case Res of <<"streams">> -> server_tree; _ -> server_id end] || Srv =/= none])
+                ++ [tracks || maps:get(trk, Pl, none) =/= none] ++ [server_tree || maps:get(tree, Pl, none) =/= none]
+                ++ [overlay || maps:get(ov, Pl, none) =/= none]
                 ++ [expires_at || Ext > 0]
                 ++ lists:append([[package_id, max_connections, allowed_formats, is_trial, bouquet_ids, expires_at] || Rn =/= none])).
 
@@ -168,7 +202,7 @@ update_sql(Pl, W, N0) ->
 
 has_sets(#{cols := Cols, deltas := Ds, srv := Srv, ext := Ext, renew := Rn, res := Res, bq := Bq} = Pl) ->
     Cols =/= [] orelse Ds =/= [] orelse Srv =/= none orelse Ext > 0 orelse Rn =/= none orelse (Res =:= <<"lines">> andalso Bq =/= none)
-        orelse maps:get(cat, Pl, none) =/= none.
+        orelse lists:any(fun(K) -> maps:get(K, Pl, none) =/= none end, [cat, trk, tree, ov]).
 
 ph(N) -> "$" ++ integer_to_list(N).
 
@@ -183,17 +217,32 @@ sets(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext,
              {<<"lines">>, {M, Bs}} -> Add(Bs, A1, fun(Ph) -> [array_set("bouquet_ids", M, Ph)] end);
              _ -> A1
          end,
-    A3a = case Srv of
-              none -> A2;
-              {M2, Ss} -> Add(Ss, A2, fun(Ph) -> [array_set("server_ids", M2, Ph), tree_set(M2, Ph)] end)
+    A3a = case {Res, Srv} of
+              {_, none} -> A2;
+              {<<"streams">>, {M2, Ss}} -> Add(Ss, A2, fun(Ph) -> [array_set("server_ids", M2, Ph), tree_set(M2, Ph)] end);
+              {_, {M2, Ss}} -> Add(Ss, A2, fun(Ph) -> vod_servers(M2, Ph) end)
           end,
     A3 = case maps:get(cat, Pl, none) of
              none -> A3a;
              {M3, Cs} -> Add(Cs, A3a, fun(Ph) -> [array_set("category_ids", M3, Ph)] end)
          end,
+    A3b = case maps:get(trk, Pl, none) of
+              none -> A3;
+              Tk -> Add(np_util:enc(Tk), A3, fun(Ph) -> [["tracks = coalesce(t.tracks, '{}'::jsonb) || ", Ph, "::jsonb"]] end)
+          end,
+    A3c = case maps:get(tree, Pl, none) of
+              none -> A3b;
+              {TS, TP} -> {S3, P3, N3} = A3b, {S3 ++ [tree_one(ph(N3 + 1), ph(N3 + 2))], P3 ++ [TS, TP], N3 + 2}
+          end,
+    A3d = case maps:get(ov, Pl, none) of
+              none -> A3c;
+              off -> {S4, P4, N4} = A3c, {S4 ++ ["overlay = CASE WHEN t.stream_type = 'live' THEN '{}'::jsonb ELSE t.overlay END"], P4, N4};
+              {copy, F} -> Add(F, A3c, fun(Ph) -> [["overlay = CASE WHEN t.stream_type = 'live' THEN coalesce((SELECT s.overlay FROM streams s WHERE s.id = ", Ph,
+                                                     "::bigint), '{}'::jsonb) ELSE t.overlay END"]] end)
+          end,
     A4 = case Ext > 0 of
-             true -> Add(Ext, A3, fun(Ph) -> ["expires_at = greatest(now(), coalesce(r.expires_at, t.expires_at, now())) + make_interval(days => " ++ Ph ++ "::int)"] end);
-             false -> A3
+             true -> Add(Ext, A3d, fun(Ph) -> ["expires_at = greatest(now(), coalesce(r.expires_at, t.expires_at, now())) + make_interval(days => " ++ Ph ++ "::int)"] end);
+             false -> A3d
          end,
     {S5, P5, _} = case Rn of
                       none -> A4;
@@ -217,6 +266,23 @@ array_set(Col, <<"add">>, Ph) ->
 array_set(Col, <<"remove">>, Ph) ->
     [Col, " = ARRAY(SELECT x FROM unnest(t.", Col, ") WITH ORDINALITY u(x, i) WHERE NOT x = ANY(", Ph, "::bigint[]) ORDER BY i)"];
 array_set(Col, <<"replace">>, Ph) -> [Col, " = ", Ph, "::bigint[]"].
+
+%% movies / episodes, like their Servers tab: the ticked servers (none: its file server); a file stays on a ticked server
+vod_servers(M, Ph) ->
+    Base = "(CASE WHEN cardinality(t.server_ids) = 0 AND t.server_id IS NOT NULL THEN ARRAY[t.server_id] ELSE t.server_ids END)",
+    E = case M of
+            <<"add">> -> [Base, " || ARRAY(SELECT x FROM unnest(", Ph, "::bigint[]) WITH ORDINALITY u(x, i) WHERE NOT x = ANY(", Base, ") ORDER BY i)"];
+            <<"remove">> -> ["ARRAY(SELECT x FROM unnest(", Base, ") WITH ORDINALITY u(x, i) WHERE NOT x = ANY(", Ph, "::bigint[]) ORDER BY i)"];
+            <<"replace">> -> [Ph, "::bigint[]"]
+        end,
+    [["server_ids = ", E],
+     ["server_id = CASE WHEN t.source ~ '^(/|file://)' AND NOT coalesce(t.server_id = ANY(", E, "), false) THEN (", E, ")[1] ELSE t.server_id END"]].
+
+%% one server of the tree: from the source (0) or from another server of the channel (never each other)
+tree_one(S, P) ->
+    ["server_tree = CASE WHEN ", S, "::bigint = ANY(t.server_ids) AND (", P, "::bigint = 0 OR (", P, "::bigint = ANY(t.server_ids) AND coalesce(t.server_tree ->> (",
+     P, "::bigint)::text, '') <> (", S, "::bigint)::text)) THEN CASE WHEN ", P, "::bigint = 0 THEN coalesce(t.server_tree, '{}'::jsonb) - (", S,
+     "::bigint)::text ELSE coalesce(t.server_tree, '{}'::jsonb) || jsonb_build_object((", S, "::bigint)::text, ", P, "::bigint) END ELSE t.server_tree END"].
 
 %% relay tree (server -> parent): a removed server leaves it, with the servers that took the channel from it
 tree_set(<<"add">>, _) -> "server_tree = t.server_tree";
@@ -264,7 +330,9 @@ run(Pl, W, P, U, Ip) ->
             after_edit(Res, Ids, Cols, maps:get(restart, Pl)),
             tmdb_after(Res, Ids, maps:get(tmdb, Pl)),
             np_log:act(U, Ip, <<"mass_edit">>, Res, null,
-                       #{<<"count">> => length(Ids), <<"fields">> => [atom_to_binary(C) || {C, _, _} <- Cols] ++ [atom_to_binary(C) || {C, _, _, _} <- Ds],
+                       #{<<"count">> => length(Ids), <<"fields">> => [atom_to_binary(C) || {C, _, _} <- Cols] ++ [atom_to_binary(C) || {C, _, _, _} <- Ds]
+                                                                    ++ [K || {K, X} <- [{<<"tracks">>, trk}, {<<"server_tree">>, tree}, {<<"overlay">>, ov}], maps:get(X, Pl) =/= none],
+                         <<"tracks">> => case maps:get(trk, Pl) of none -> null; Tk -> Tk end,
                          <<"bouquets">> => opj(Bq), <<"servers">> => opj(Srv), <<"extend_days">> => Ext,
                          <<"categories">> => opj(maps:get(cat, Pl)), <<"tmdb">> => maps:get(tmdb, Pl),
                          <<"renew_package_id">> => case Rn of none -> null; #{<<"id">> := Pid} -> Pid end}),
@@ -298,7 +366,7 @@ opj({M, Ids}) -> #{<<"mode">> => M, <<"ids">> => Ids}.
 %% the bouquets touched, with their content before the change (undo)
 bouquets(_, _, _, [], _) -> {0, <<"{}">>};
 bouquets(C, Col, M, Ids, Bs) ->
-    Touched = case M of <<"replace">> -> ["id = ANY($2::bigint[]) OR ", Col, " && $1::bigint[]"]; _ -> "id = ANY($2::bigint[])" end,
+    Touched = case M of <<"replace">> -> ["id = ANY($2::bigint[]) OR ", Col, " && $1::bigint[]"]; _ -> "id = ANY($2::bigint[]) AND $1::bigint[] IS NOT NULL" end,
     Snap = one(np_db:cq(C, ["SELECT coalesce(jsonb_object_agg(id, to_jsonb(", Col, ")), '{}'::jsonb) FROM bouquets WHERE ", Touched], [Ids, Bs])),
     {bq_update(C, Col, M, Ids, Bs), Snap}.
 
@@ -376,7 +444,8 @@ impact(Pl, T, W, P, Count) ->
     L1 = [{warn, <<"This changes ", (N(Count))/binary, " items at once">>} || Count >= 1000],
     L2 = case Res of
              <<"streams">> ->
-                 Play = lists:any(fun({C, _, _}) -> playback(C) end, Cols) orelse lists:any(fun({C, _, _, _}) -> playback(C) end, Ds) orelse Srv =/= none,
+                 Play = lists:any(fun({C, _, _}) -> playback(C) end, Cols) orelse lists:any(fun({C, _, _, _}) -> playback(C) end, Ds) orelse Srv =/= none
+                        orelse lists:any(fun(K) -> maps:get(K, Pl) =/= none end, [trk, tree, ov]),
                  Enabled = Cnt("t.enabled"),
                  case maps:get(restart, Pl) of
                      true -> [{warn, <<(N(Enabled))/binary, " enabled channel(s) restart where they are playing (Restart on edit): their viewers reconnect by themselves">>} || Enabled > 0];
@@ -387,7 +456,10 @@ impact(Pl, T, W, P, Count) ->
                  end
                  ++ [{warn, <<(N(Cnt("t.enabled")))/binary, " channel(s) stop and leave the playlists">>} || Set(enabled) =:= {ok, false}]
                  ++ [{warn, <<(N(Cnt("t.always_on")))/binary, " channel(s) become on demand: they stop until someone watches">>} || Set(always_on) =:= {ok, false}]
-                 ++ [{warn, <<"Channels stop on the servers they leave">>} || Srv =/= none, element(1, Srv) =/= <<"add">>];
+                 ++ [{warn, <<"Channels stop on the servers they leave">>} || Srv =/= none, element(1, Srv) =/= <<"add">>]
+                 ++ tree_impact(maps:get(tree, Pl), Cnt, N)
+                 ++ [{info, <<(N(Cnt("t.stream_type <> 'live'")))/binary, " channel(s) that are not live keep no transcode">>}
+                     || maps:get(ov, Pl) =/= none, Cnt("t.stream_type <> 'live'") > 0];
              R when R =:= <<"movies">>; R =:= <<"series">>; R =:= <<"episodes">> ->
                  [{warn, <<(N(Cnt("t.enabled")))/binary, " item(s) are hidden from the apps">>} || Set(enabled) =:= {ok, false}];
              <<"lines">> ->
@@ -406,6 +478,13 @@ impact(Pl, T, W, P, Count) ->
              _ -> []
          end,
     [#{<<"level">> => atom_to_binary(Lv), <<"text">> => Tx} || {Lv, Tx} <- L1 ++ L2].
+
+%% channels that do not carry both servers keep their tree
+tree_impact(none, _, _) -> [];
+tree_impact({S, P}, Cnt, N) ->
+    Si = integer_to_list(S),
+    Skip = Cnt(["(NOT (", Si, " = ANY(t.server_ids))", [[" OR NOT (", integer_to_list(P), " = ANY(t.server_ids))"] || P > 0], ")"]),
+    [{info, <<(N(Skip))/binary, " channel(s) do not have ", (case P of 0 -> <<"this server">>; _ -> <<"both servers">> end)/binary, ": their tree stays as it is">>} || Skip > 0].
 
 renew_impact(none, _, _, _) -> [];
 renew_impact(#{<<"max_connections">> := M, <<"duration_days">> := D, <<"name">> := Name}, T, W, P) ->

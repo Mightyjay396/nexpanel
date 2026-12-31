@@ -6,15 +6,15 @@ import { Button, Field, Input, Modal, Select, Toggle, cx, useToast } from "../ui
 
 /* Map tab: the admin picks the one video quality, the audio tracks and the subtitles clients receive */
 const clean = (a) => (a || []).map((s) => s.trim()).filter(Boolean);
-const pretty = (id) => {
+export const pretty = (id) => {
   if (id === "*:*:*" || id === "*:*") return "all";
   const [l, c, r] = id.replace(/#\d+$/, "").split(":");
   return [l === "*" ? "any language" : l, c === "*" ? "" : (c || "").toUpperCase(), r === "*" ? "+ AD" : r ? `(${r})` : ""].filter(Boolean).join(" ");
 };
 const isRule = (l) => (l || []).some((x) => x.includes("*"));
 const OFF = "-";
-const subsText = (l) => (!l?.length ? "all subtitles offered" : l[0] === OFF ? "no subtitles" : `subtitles ${l.map(pretty).join(", ")}`);
-const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality") + (t.adaptive ? ", adaptive (beta)" : "") + (t.rs_all ? ", every quality for restreamers (beta)" : "") + (t.app_all ? ", every quality for apps (beta)" : ""), t.audio?.length ? t.audio.map(pretty).join(", ") : "first audio track", subsText(t.subs)].join(" · ");
+export const subsText = (l) => (!l?.length ? "all subtitles offered" : l[0] === OFF ? "no subtitles" : `subtitles ${l.map(pretty).join(", ")}`);
+export const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality") + (t.adaptive ? ", adaptive (beta)" : "") + (t.rs_all ? ", every quality for restreamers (beta)" : "") + (t.app_all ? ", every quality for apps (beta)" : ""), t.audio?.length ? t.audio.map(pretty).join(", ") : "first audio track", subsText(t.subs)].join(" · ");
 
 function Choice({ on, radio, label, sub, onClick, testid }) {
   return (
@@ -175,13 +175,17 @@ export function TracksField({ v, set }) {
 const KEEP = "keep";
 const QUALITIES = [[KEEP, "Don't change"], ["", "Best available"], ...["2160", "1080", "720", "576", "540", "480", "360"].map((h) => [h, `${h}p (or the closest lower)`])];
 const AUDIO_MODES = [[KEEP, "Don't change"], ["first", "First track only (default)"], ["all", "Every track"], ["rule", "By language / format…"]];
-const FORMATS = [["*", "Any format"], ["aac", "AAC"], ["eac3", "E-AC-3 (Dolby)"], ["ac3", "AC-3"], ["mp3", "MP3"]];
+export const AUDIO_FORMATS = [["*", "Any format"], ["aac", "AAC"], ["eac3", "E-AC-3 (Dolby)"], ["ac3", "AC-3"], ["mp3", "MP3"]];
 const ADAPTIVE = [[KEEP, "Don't change"], ["on", "On (slow server connection or segments arriving too slowly; DASH or HLS with several qualities)"], ["off", "Off"]];
 const RS_ALL = [[KEEP, "Don't change"], ["on", "On (restreamer lines get every quality in HLS; DASH with several qualities)"], ["off", "Off"]];
 const APP_ALL = [[KEEP, "Don't change"], ["on", "On (the apps of Settings > Streaming get every quality in HLS; DASH, or HLS with several qualities)"], ["off", "Off"]];
 const SUB_MODES = [[KEEP, "Don't change"], ["default", "Default (all offered)"], ["off", "Off"], ["all", "Every subtitle"], ["rule", "By language…"]];
-const langs = (s) => [...new Set((s || "").toLowerCase().split(/[\s,;]+/).filter((x) => /^[a-z]{2,3}$/.test(x)))];
+export const MAP_QUALITIES = QUALITIES.slice(1);
+export const langs = (s) => [...new Set((s || "").toLowerCase().split(/[\s,;]+/).filter((x) => /^[a-z]{2,3}$/.test(x)))];
 const opts = (l) => l.map(([value, label]) => ({ value, label }));
+// the engine's audio / subtitle lists from a rule (also Mass Edit)
+export const audioList = (mode, lang, fmt, ad) => (mode === "first" ? [] : mode === "all" ? ["*:*:*"] : (langs(lang).length ? langs(lang) : ["*"]).map((l) => `${l}:${fmt}:${ad ? "*" : ""}`));
+export const subsList = (mode, lang) => ({ default: [], off: [OFF], all: ["*:*"] }[mode] ?? langs(lang).map((l) => `${l}:*`));
 
 function bulkSet(f) {
   const set = {};
@@ -189,13 +193,8 @@ function bulkSet(f) {
   if (f.adaptive !== KEEP) set.adaptive = f.adaptive === "on";
   if (f.rsAll !== KEEP) set.rs_all = f.rsAll === "on";
   if (f.appAll !== KEEP) set.app_all = f.appAll === "on";
-  if (f.audio === "first") set.audio = [];
-  if (f.audio === "all") set.audio = ["*:*:*"];
-  if (f.audio === "rule") set.audio = (langs(f.aLang).length ? langs(f.aLang) : ["*"]).map((l) => `${l}:${f.aFmt}:${f.aAD ? "*" : ""}`);
-  if (f.subs === "default") set.subs = [];
-  if (f.subs === "off") set.subs = [OFF];
-  if (f.subs === "all") set.subs = ["*:*"];
-  if (f.subs === "rule") set.subs = langs(f.sLang).map((l) => `${l}:*`);
+  if (f.audio !== KEEP) set.audio = audioList(f.audio, f.aLang, f.aFmt, f.aAD);
+  if (f.subs !== KEEP) set.subs = subsList(f.subs, f.sLang);
   return set;
 }
 
@@ -226,7 +225,7 @@ export function BulkMap({ open, ids, cats, onClose, onDone }) {
         <Field label="Every quality for restreamers (beta)" hint="Restreamer lines get every quality in the HLS link, never above the channel's own"><Select value={f.rsAll} onChange={up("rsAll")} data-testid="bulk-map-rsall" options={opts(RS_ALL)} /></Field>
         <Field label="Every quality for apps (beta)" hint="The lines of the apps of Settings > Streaming get every quality in the HLS link: their player picks it (DASH sources, and HLS sources with several qualities)"><Select value={f.appAll} onChange={up("appAll")} data-testid="bulk-map-appall" options={opts(APP_ALL)} /></Field>
         <Field label="Audio"><Select value={f.audio} onChange={up("audio")} data-testid="bulk-map-audio" options={opts(AUDIO_MODES)} /></Field>
-        {f.audio === "rule" && <Field label="Audio format"><Select value={f.aFmt} onChange={up("aFmt")} data-testid="bulk-map-audio-format" options={opts(FORMATS)} /></Field>}
+        {f.audio === "rule" && <Field label="Audio format"><Select value={f.aFmt} onChange={up("aFmt")} data-testid="bulk-map-audio-format" options={opts(AUDIO_FORMATS)} /></Field>}
         {f.audio === "rule" && <Field label="Audio languages (empty = any)"><Input value={f.aLang} onChange={up("aLang")} placeholder="fra, eng" data-testid="bulk-map-audio-lang" /></Field>}
         {f.audio === "rule" && <Field label="Audio description"><div className="h-9 flex items-center"><Toggle checked={f.aAD} onChange={up("aAD")} label="Also send the described tracks" testid="bulk-map-audio-ad" /></div></Field>}
         <Field label="Subtitles"><Select value={f.subs} onChange={up("subs")} data-testid="bulk-map-subs" options={opts(SUB_MODES)} /></Field>

@@ -1,6 +1,6 @@
 -module(np_live).
 -export([redis/0, admit/3, first_ip/2, refresh/1, remove/1, details/1, all/0, field/2, line_cids/1, counts/1, peek/1, active/1, total/0,
-         kill_mark/2, take_kills/1, forget/1, migrate/2]).
+         kill_mark/2, take_kills/1, forget/1, migrate/2, watching/1, online_lines/0]).
 
 %% Live connection store: Redis/Valkey (default) or PostgreSQL when Redis is disabled in Settings.
 -define(LUA, <<"local now=tonumber(ARGV[1]) redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now-tonumber(ARGV[4])) "
@@ -184,6 +184,23 @@ peek(Lids) ->
     end.
 
 active(Lid) -> hd(counts([Lid])).
+
+%% Manage Lines > Watching now: the live connections of each line (same order), the oldest first
+watching([]) -> [];
+watching(Lids) ->
+    Min = np_util:now() - stale(),
+    Rows = case redis() of
+               true -> details(true, lists:append([R || R <- rqp([["ZRANGEBYSCORE", <<"np:lc:", (b(L))/binary>>, Min, "+inf"] || L <- Lids]), is_list(R)]));
+               false -> np_db:rows("SELECT " ?PGCOLS " FROM live_conns WHERE line_id = ANY($1::bigint[]) AND last_seen >= $2", [[np_util:int(L) || L <- Lids], Min])
+           end,
+    St = fun(M) -> np_util:int(maps:get(<<"started">>, M, 0), 0) end,
+    By = lists:foldl(fun(M, A) -> maps:update_with(np_util:int(maps:get(<<"line_id">>, M, 0), 0), fun(X) -> [M | X] end, [M], A) end, #{}, Rows),
+    [lists:sort(fun(A, B) -> St(A) =< St(B) end, maps:get(np_util:int(L), By, [])) || L <- Lids].
+
+%% Manage Lines > Online now: the lines with at least one live connection (the green dot)
+online_lines() ->
+    Ls = lists:usort([np_util:int(maps:get(<<"line_id">>, M, 0), 0) || M <- all()]) -- [0],
+    [L || {L, N} <- lists:zip(Ls, counts(Ls)), N > 0].
 
 total() ->
     case redis() of

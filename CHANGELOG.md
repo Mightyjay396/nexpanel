@@ -3,6 +3,34 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.39
+
+### Added
+- **Mass Edit: every option of the edit forms.** Live channels: the Map (video quality, **adaptive quality / ABR**, every
+  quality for restreamers / for apps, audio tracks by language and format, subtitles), the relay tree (which server a
+  server takes the channel from), Transcode in Go (copied from a channel, or off), the logo and the other categories.
+  Movies and episodes: their servers (a file stays on one of the ticked servers); movies and series: age rating and
+  country. Lines: server, restreamer, lock to provider, customer contact and admin notes. Everything shows in the
+  before → after check and can be undone for 24 hours.
+- **Manage Lines > Watching now** (like XUI): what each line plays now (channel, movie or episode, for how long, the
+  server on hover), and an **Online now** status filter. Click the connections count of a line to see its connections.
+- **Audio languages > Series too > Complete series only**: a series gets another language's version ("Friends [EN]",
+  in "Drame [EN]") only when every episode has that language; the others stay in their language only. Once made, a
+  version stays: a new episode without the language is only in the other version until a file with it arrives. Step 3
+  also shows how many episodes are read.
+
+### Fixed
+- **Updates: the main server's streaming engine could not switch** ("the new streaming engine did not take over") once
+  the panel had removed the internal key from the server's settings (it is kept sealed by the core): an engine started
+  after that (a reboot) never linked to the panel and could not hand its viewers over. The engine now links with the key
+  the core gives it, and hands it to the new engine during a seamless switch. An engine of an older version that cannot
+  hand over is restarted on the new version instead of stopping the update.
+- **Updates: the load balancers could get the previous engine** when the main server's update stopped half way and
+  Update was clicked again: the version is now written only once the main server's engine runs it, and a stopped update
+  of the main server is run again first; the other servers are never updated from a main server whose update stopped.
+- **Mass Edit: adding channels, movies or series to bouquets** (Add to / Remove from) stopped with "The database refused
+  this request".
+
 ## 1.6.38
 
 ### Added

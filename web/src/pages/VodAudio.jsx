@@ -170,6 +170,7 @@ function StepApply({ rules, set, langs, c, run, running, busy, linking }) {
       <p className="text-sm text-slate-200" data-testid="vod-audio-summary">
         {names} chosen. {rules.base ? `Your categories are in ${langs.find((l) => l.code === rules.base)?.label}.` : "Your categories keep their names."}{" "}
         {linking ? `${nn(linking, "existing category")} linked by language. ` : ""}{n0(c.movies_read)} of {n0(c.movies_files)} movies read{unread ? ` (${n0(unread)} not read yet: they are done once read)` : ""}.
+        {rules.series !== false && <span data-testid="vod-audio-episodes-read"> {n0(c.episodes_read)} of {n0(c.episodes_files)} episodes read.</span>}
       </p>
       <div className="grid sm:grid-cols-2 gap-2 text-[11px] text-slate-400" data-testid="vod-audio-counts">
         <span>Movies with several languages: <b className="text-slate-100">{n0(c.movies_multi)}</b></span>
@@ -185,6 +186,11 @@ function StepApply({ rules, set, langs, c, run, running, busy, linking }) {
       <Opt title="Series too" sub={rules.series !== false ? "On: series are split by language like movies (one series per language)." : "Off: series are not changed."}>
         <Toggle checked={rules.series !== false} onChange={(x) => set({ ...rules, series: x })} testid="vod-audio-series" />
       </Opt>
+      {rules.series !== false && (
+        <Opt title="Complete series only" sub={rules.series_full ? 'On: a series gets "Friends [EN]" only when every episode has English. Once made it stays: a new episode without English is only in the other version.' : "Off: a series gets a version for each language at least one episode has, even with episodes missing."}>
+          <Toggle checked={!!rules.series_full} onChange={(x) => set({ ...rules, series_full: x })} testid="vod-audio-series-full" />
+        </Opt>
+      )}
       <Opt title="New movies too" sub={rules.auto !== false ? "On: a movie added by a watch folder is split as soon as it is added (others every 6 hours)." : "Off: only when you press Apply."}>
         <Toggle checked={rules.auto !== false} onChange={(x) => set({ ...rules, auto: x })} testid="vod-audio-auto" />
       </Opt>
