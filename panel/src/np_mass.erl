@@ -89,8 +89,8 @@ plan(Res, B) ->
     Fs = fields(Res),
     Fs =:= [] andalso err(<<"Mass edit is not available here">>),
     Set = case maps:get(<<"set">>, B, #{}) of M when is_map(M) -> M; _ -> #{} end,
-    Cols = [case C of auto_restart -> {C, Cast, restart_sched(maps:get(<<"auto_restart">>, Set))}; _ -> {C, Cast, maps:get(atom_to_binary(C), Set)} end
-            || {C, Cast} <- Fs, maps:is_key(atom_to_binary(C), Set)],
+    Cols = ondemand_arc(Res, [case C of auto_restart -> {C, Cast, restart_sched(maps:get(<<"auto_restart">>, Set))}; _ -> {C, Cast, maps:get(atom_to_binary(C), Set)} end
+                              || {C, Cast} <- Fs, maps:is_key(atom_to_binary(C), Set)]),
     [err(<<(atom_to_binary(C))/binary, " must be a whole number">>) || {C, "int", V} <- Cols, not (is_integer(V) orelse V =:= null)],
     [err(<<"Max connections must be at least 1">>) || {max_connections, _, V} <- Cols, not (is_integer(V) andalso V >= 1)],
     Ds = deltas(Res, B),
@@ -125,6 +125,16 @@ plan(Res, B) ->
         andalso err(<<"Choose at least one change">>),
     #{res => Res, cols => Cols, deltas => Ds, bq => Bq, srv => Srv, ext => Ext, renew => Rn, cat => Cat, tmdb => Tmdb,
       trk => Trk, tree => Tree, ov => Ov, restart => maps:get(<<"restart_on_edit">>, B, undefined)}.
+
+%% an on demand channel starts only with its viewers, so it never records timeshift: timeshift on = 24/7, on demand = no timeshift
+ondemand_arc(<<"streams">>, Cols) ->
+    case {lists:keyfind(tv_archive, 1, Cols), lists:keyfind(always_on, 1, Cols)} of
+        {{_, _, true}, {_, _, false}} -> err(<<"An on demand channel cannot record timeshift: choose 24/7, or turn the timeshift off">>);
+        {{_, _, true}, false} -> Cols ++ [{always_on, "boolean", true}];
+        {false, {_, _, false}} -> Cols ++ [{tv_archive, "boolean", false}];
+        _ -> Cols
+    end;
+ondemand_arc(_, Cols) -> Cols.
 
 %% Map tab (quality, adaptive quality, audio, subtitles): only the parts sent change, in the engine's shape
 tracks_patch(<<"streams">>, M) when is_map(M), map_size(M) > 0 ->
@@ -456,6 +466,10 @@ impact(Pl, T, W, P, Count) ->
                  end
                  ++ [{warn, <<(N(Cnt("t.enabled")))/binary, " channel(s) stop and leave the playlists">>} || Set(enabled) =:= {ok, false}]
                  ++ [{warn, <<(N(Cnt("t.always_on")))/binary, " channel(s) become on demand: they stop until someone watches">>} || Set(always_on) =:= {ok, false}]
+                 ++ [{warn, <<(N(Cnt("t.tv_archive")))/binary, " channel(s) stop recording timeshift: an on demand channel never records it">>}
+                     || Set(always_on) =:= {ok, false}, Cnt("t.tv_archive") > 0]
+                 ++ [{info, <<(N(Cnt("NOT t.always_on")))/binary, " on demand channel(s) become 24/7: a channel must run to record timeshift">>}
+                     || Set(tv_archive) =:= {ok, true}, Cnt("NOT t.always_on") > 0]
                  ++ [{warn, <<"Channels stop on the servers they leave">>} || Srv =/= none, element(1, Srv) =/= <<"add">>]
                  ++ tree_impact(maps:get(tree, Pl), Cnt, N)
                  ++ [{info, <<(N(Cnt("t.stream_type <> 'live'")))/binary, " channel(s) that are not live keep no transcode">>}

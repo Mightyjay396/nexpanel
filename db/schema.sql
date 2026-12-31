@@ -1937,3 +1937,13 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- v1.6.37: Servers & tree > No viewers here: servers of a channel that only feed the others (a created channel's
 -- files server sends it to the load balancers, whose viewers use their own bandwidth)
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS feed_ids bigint[] NOT NULL DEFAULT '{}';
+-- v1.6.40: an on demand channel starts only with its viewers, so it never records timeshift (recording kept it running
+-- on its timeshift server): the ones that had both stop recording
+UPDATE streams SET tv_archive = false WHERE tv_archive AND NOT always_on;
+CREATE OR REPLACE FUNCTION np_stream_ondemand_arc() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.tv_archive AND NOT NEW.always_on THEN NEW.tv_archive := false; END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS np_stream_ondemand_arc ON streams;
+CREATE TRIGGER np_stream_ondemand_arc BEFORE INSERT OR UPDATE OF tv_archive, always_on ON streams FOR EACH ROW EXECUTE FUNCTION np_stream_ondemand_arc();

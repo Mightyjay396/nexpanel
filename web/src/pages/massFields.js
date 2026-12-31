@@ -52,7 +52,7 @@ export const KINDS = {
     fields: [
       { ...F.cat("live"), group: "General" }, { ...F.enabled("channels"), group: "General" }, { key: "notes", label: "Notes", type: "notes", rel: true, group: "General" },
       { key: "logo", label: "Logo", type: "text", group: "General", hint: "An address (https://...) or a file saved on the server. Empty = no logo" },
-      { key: "always_on", label: "Always on (24/7)", type: "bool", group: "Playback", hint: "Off = on demand: starts with the first viewer", on: "24/7", off: "On demand" },
+      { key: "always_on", label: "Always on (24/7)", type: "bool", group: "Playback", hint: "Off = on demand: starts with the first viewer, and records no timeshift", on: "24/7", off: "On demand" },
       { ...F.proxy, group: "Playback" }, { ...F.ua, group: "Playback" }, { ...F.headers, group: "Playback" },
       { key: "tree_fallback", label: "Fallback to the source when the parent server is down", type: "bool", group: "Playback" },
       { key: "auto_restart", label: "Auto restart", type: "restart", group: "Playback", hint: "Restarts the channels that are running on these days at this time (panel time zone). No day = no scheduled restart" },
@@ -66,7 +66,7 @@ export const KINDS = {
       { ...F.others("live"), group: "Distribution" },
       { key: "tree", label: "Relay tree", type: "tree", group: "Distribution", hint: "The server a server takes the channel from. Only the channels that have these servers change" },
       { key: "overlay", label: "Transcode in Go (beta)", type: "overlay", group: "Transcode", hint: "The transcode settings (logo, picture) of another channel, or off. Live channels only" },
-      { key: "tv_archive", label: "Timeshift (catch-up)", type: "bool", group: "Timeshift" }, { key: "tv_archive_days", label: "Timeshift days", type: "int", rel: true, group: "Timeshift" },
+      { key: "tv_archive", label: "Timeshift (catch-up)", type: "bool", group: "Timeshift", hint: "On: on demand channels become 24/7 (a channel must run to record)" }, { key: "tv_archive_days", label: "Timeshift days", type: "int", rel: true, group: "Timeshift" },
       { key: "archive_server_id", label: "Timeshift server", type: "select", options: (l) => opts(l.servers), none: "None", group: "Timeshift" },
       { key: "epg_source_id", label: "Guide source", type: "select", options: (l) => opts(l.epg_sources), none: "No guide source", group: "Guide (EPG)" },
       { key: "epg_lang", label: "Guide language", type: "text", group: "Guide (EPG)", hint: "e.g. fr, en" },

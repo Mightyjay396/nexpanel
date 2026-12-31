@@ -3,6 +3,15 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.40
+
+### Changed
+- **An on demand channel never records timeshift**: it must start only when someone watches, and recording kept it
+  running on its timeshift server. In the channel's form the timeshift is blocked while the channel is on demand, with
+  **Switch to 24/7 and record timeshift**; in Mass Edit, turning the timeshift on makes on demand channels 24/7, and
+  making channels on demand turns their timeshift off. The update turns off the timeshift of the on demand channels
+  that had it.
+
 ## 1.6.39
 
 ### Added

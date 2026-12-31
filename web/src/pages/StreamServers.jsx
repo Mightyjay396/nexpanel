@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { Server, ArrowRight, Radio, History } from "lucide-react";
-import { Input, Select, Toggle } from "../ui";
+import { Button, Input, Select, Toggle } from "../ui";
 
 const ids = (v) => (v.server_ids && v.server_ids.length ? v.server_ids : [1]);
 const parentOf = (v, id) => Number((v.server_tree || {})[String(id)] || 0);
@@ -116,6 +116,14 @@ export function TimeshiftField({ value, set, lookups }) {
     set("tv_archive", x);
     if (x && !sel.includes(Number(value.archive_server_id))) set("archive_server_id", sel[0]);
   };
+  // an on demand channel starts only with its viewers: it cannot record (saved without timeshift)
+  if (value.on_demand) return (
+    <div className="space-y-2 rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5" data-testid="timeshift-blocked">
+      <p className="flex gap-1.5 text-[11px] text-amber-200"><History className="w-3.5 h-3.5 shrink-0 mt-px" />
+        On demand: the channel starts only when someone watches, so it cannot record timeshift.</p>
+      <Button onClick={() => { set("on_demand", false); enable(true); }} data-testid="timeshift-make-247-btn">Switch to 24/7 and record timeshift</Button>
+    </div>
+  );
   return (
     <div className="space-y-3" data-testid="timeshift-field">
       <Toggle testid="field-tv_archive" checked={on} onChange={enable} label="Record this channel for timeshift (catch-up)" />
