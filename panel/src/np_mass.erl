@@ -256,12 +256,12 @@ sets(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext,
          end,
     {S5, P5, _} = case Rn of
                       none -> A4;
-                      #{<<"id">> := Pid, <<"duration_days">> := D, <<"max_connections">> := MC, <<"bouquet_ids">> := RB, <<"allowed_formats">> := RF} ->
+                      #{<<"id">> := Pid, <<"duration_months">> := Mo, <<"duration_days">> := D, <<"max_connections">> := MC, <<"bouquet_ids">> := RB, <<"allowed_formats">> := RF} ->
                           {S, P, N} = A4,
-                          [Pp, Pd, Pm, Pb, Pf] = [ph(N + I) || I <- lists:seq(1, 5)],
-                          {S ++ [["expires_at = ", np_renew:exp_sql(Pm, Pd)], ["package_id = ", Pp, "::bigint"], ["max_connections = ", Pm, "::int"],
+                          [Pp, Pd, Pm, Pb, Pf, Pmo] = [ph(N + I) || I <- lists:seq(1, 6)],
+                          {S ++ [["expires_at = ", np_renew:exp_sql(Pm, Pmo, Pd)], ["package_id = ", Pp, "::bigint"], ["max_connections = ", Pm, "::int"],
                                  ["bouquet_ids = ", np_renew:bq_sql(Pb)], ["allowed_formats = ", Pf, "::text[]"], "is_trial = false"],
-                           P ++ [Pid, D, MC, RB, RF], N + 5}
+                           P ++ [Pid, D, MC, RB, RF, Mo], N + 6}
                   end,
     {S5, P5}.
 
@@ -501,7 +501,7 @@ tree_impact({S, P}, Cnt, N) ->
     [{info, <<(N(Skip))/binary, " channel(s) do not have ", (case P of 0 -> <<"this server">>; _ -> <<"both servers">> end)/binary, ": their tree stays as it is">>} || Skip > 0].
 
 renew_impact(none, _, _, _) -> [];
-renew_impact(#{<<"max_connections">> := M, <<"duration_days">> := D, <<"name">> := Name}, T, W, P) ->
+renew_impact(#{<<"max_connections">> := M, <<"duration_months">> := Mo, <<"duration_days">> := D, <<"name">> := Name}, T, W, P) ->
     K = integer_to_list(length(P) + 1),
     [#{<<"lost">> := Lost, <<"lost_days">> := LD, <<"kept">> := Kept}] =
         np_db:rows(["SELECT count(*) FILTER (WHERE t.max_connections IS DISTINCT FROM $", K, "::int AND t.expires_at > now() + interval '1 day') AS lost, "
@@ -509,7 +509,7 @@ renew_impact(#{<<"max_connections">> := M, <<"duration_days">> := D, <<"name">> 
                     "::int AND t.expires_at > now() + interval '1 day'), 0)::int AS lost_days, "
                     "count(*) FILTER (WHERE t.max_connections IS NOT DISTINCT FROM $", K, "::int) AS kept FROM ", T, " t WHERE ", W], P ++ [M]),
     N = fun(X) -> integer_to_binary(X) end,
-    [{info, <<"Renewed with ", Name/binary, ": ", (N(D))/binary, " days, ", (N(M))/binary, " connection(s)">>}]
+    [{info, <<"Renewed with ", Name/binary, ": ", (np_renew:label(Mo, D))/binary, ", ", (N(M))/binary, " connection(s)">>}]
     ++ [{info, <<(N(Kept))/binary, " line(s) keep their connection count: their days left are added">>} || Kept > 0]
     ++ [{warn, <<(N(Lost))/binary, " line(s) change connection count: their days left are NOT carried over (", (N(LD))/binary,
                  " days in total), the new period starts today">>} || Lost > 0].

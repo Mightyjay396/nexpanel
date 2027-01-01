@@ -256,10 +256,11 @@ find_line(_, <<>>) -> undefined;
 find_line(U, Name) ->
     np_db:row("SELECT " ?LCOLS " FROM lines l WHERE l.username = $2 AND " ++ scope_sql(U) ++ " LIMIT 1", [maps:get(<<"id">>, U), Name]).
 
-%% packages of N months (30 days each in NexPanel) and N connections
+%% packages of N calendar months (or N x 30 days) and N connections
 package(Months, Conn) ->
     np_db:row("SELECT id, name, bouquet_ids, allowed_formats, credit_cost::float8 AS cost FROM packages WHERE NOT is_trial AND enabled "
-              "AND duration_days = $1 AND max_connections = $2 ORDER BY id LIMIT 1", [Months * 30, Conn]).
+              "AND (duration_months = $1 AND duration_days = 0 OR duration_months = 0 AND duration_days = $1 * 30) AND max_connections = $2 "
+              "ORDER BY duration_months DESC, id LIMIT 1", [Months, Conn]).
 
 email(E) -> re:run(E, "^[^@\\s]+@[^@\\s]+\\.[A-Za-z]{2,}$") =/= nomatch.
 
@@ -289,7 +290,7 @@ line(<<"create">>, P, U) ->
             R = np_db:tx(fun(C) ->
                 {ok, _, _, [{Lid, Exp}]} = np_db:cq(C,
                     "INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, "
-                    "notes, contact) VALUES ($1, $2, $3, $4, now() + make_interval(months => $5), $6, $7, $8, $9, $9) "
+                    "notes, contact) VALUES ($1, $2, $3, $4, np_add_months(now(), $5::int), $6, $7, $8, $9, $9) "
                     "RETURNING id, extract(epoch FROM expires_at)::bigint",
                     [User, Pass, owner(U), Pid, Months, Conn, maps:get(<<"bouquet_ids">>, Pkg), formats(Pkg), Email]),
                 case charge(C, U, Pkg, Lid, <<"New line ", User/binary>>) of
@@ -321,7 +322,7 @@ line(<<"renew">>, P, U) ->
                             false -> throw(short)
                         end,
                         {ok, 1, _, [{Exp}]} = np_db:cq(C,
-                            ["UPDATE lines t SET expires_at = greatest(t.expires_at, now()) + make_interval(months => $2), max_connections = $3, "
+                            ["UPDATE lines t SET expires_at = np_add_months(greatest(t.expires_at, now()), $2::int), max_connections = $3, "
                              "package_id = $4, bouquet_ids = ", np_renew:bq_sql("$5"), ", is_trial = false WHERE t.id = $1 "
                              "RETURNING extract(epoch FROM t.expires_at)::bigint"],
                             [Lid, Months, Conn, Pid, PkgBq]),

@@ -48,7 +48,7 @@ export function usePackages(on = true) {
   useEffect(() => { if (on) api("/reseller/packages").then(setP).catch(() => {}); }, [on]);
   return p;
 }
-const pkgLabel = (p) => `${p.name} — ${p.is_trial ? `${p.trial_hours}h trial, free` : `${p.duration_days} days, ${fmt.credits(p.credit_cost)} credits`} · ${p.max_connections} conn.`;
+const pkgLabel = (p) => `${p.name} — ${p.is_trial ? `${p.trial_hours}h trial, free` : `${fmt.pkgDur(p)}, ${fmt.credits(p.credit_cost)} credits`} · ${p.max_connections} conn.`;
 
 function Created({ line, onClose }) {
   const { info, user } = useAuth();
@@ -167,7 +167,7 @@ function PackageList() {
       {pk.map((p) => (
         <div key={p.id} className={cx("rounded-md border px-3 py-2.5", p.is_trial ? "border-amber-500/30 bg-amber-500/5" : "border-white/10 bg-side")} data-testid={`reseller-package-${p.id}`}>
           <div className="flex items-center justify-between"><span className="text-xs font-semibold">{p.name}</span><span className={cx("font-mono text-xs", p.is_trial ? "text-amber-300" : "text-emerald-300")}>{p.is_trial ? "Free" : `${fmt.credits(p.credit_cost)} cr`}</span></div>
-          <div className="text-[11px] text-slate-500 font-mono mt-0.5">{p.is_trial ? `${p.trial_hours} hours` : `${p.duration_days} days`} · {p.max_connections} connection{p.max_connections > 1 ? "s" : ""}</div>
+          <div className="text-[11px] text-slate-500 font-mono mt-0.5">{p.is_trial ? `${p.trial_hours} hours` : fmt.pkgDur(p)} · {p.max_connections} connection{p.max_connections > 1 ? "s" : ""}</div>
         </div>
       ))}
     </div>

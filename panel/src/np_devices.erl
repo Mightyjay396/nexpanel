@@ -84,7 +84,7 @@ create2(Who, Kind, Mac, Lid, _Pid, B, _Ip) when Lid > 0 ->
 create2(admin, Kind, Mac, _, Pid, B, _Ip) when Pid > 0 ->
     Owner = case np_util:int(maps:get(<<"owner_id">>, B, 0), 0) of 0 -> null; O -> O end,
     case np_db:q("INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, notes) "
-                 "SELECT $1, $2, $3, id, now() + CASE WHEN is_trial THEN make_interval(hours => trial_hours) ELSE make_interval(days => duration_days) END, "
+                 "SELECT $1, $2, $3, id, CASE WHEN is_trial THEN now() + make_interval(hours => trial_hours) ELSE np_add_months(now(), duration_months) + make_interval(days => duration_days) END, "
                  "max_connections, bouquet_ids, allowed_formats, is_trial, $5 FROM packages WHERE id = $4 RETURNING id",
                  [np_util:rand_str(12), np_util:rand_str(12), Owner, Pid, <<(string:uppercase(Kind))/binary, " ", Mac/binary>>]) of
         {ok, 1, _, [{Id}]} -> insert(Kind, Mac, Id, B);

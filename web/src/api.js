@@ -60,6 +60,20 @@ export const fmt = {
   mbps(v) { return (Number(v) || 0) >= 1000 ? ((v / 1000).toFixed(2) + " Gb/s") : ((Number(v) || 0).toFixed(1) + " Mb/s"); },
   kbps(bps) { const k = (bps || 0) / 1000; return k >= 1000 ? (k / 1000).toFixed(1) + " Mb/s" : Math.round(k) + " kb/s"; },
   credits(v) { return Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 }); },
+  // a package's length: "1 month", "3 months", "30 days" (a trial in hours)
+  pkgDur(p) {
+    if (p.is_trial) return `${p.trial_hours} h`;
+    const m = p.duration_months || 0, d = p.duration_days || 0, s = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    return m && d ? `${s(m, "month")} + ${s(d, "day")}` : m ? s(m, "month") : s(d, "day");
+  },
+};
+
+// n calendar months later, in UTC like the server (np_add_months): the same day, the last day of a month stays the last day
+export const addMonths = (t, n) => {
+  if (!n) return t;
+  const d = new Date(t), y = d.getUTCFullYear(), mo = d.getUTCMonth(), last = (m) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const day = d.getUTCDate() === last(mo) ? last(mo + n) : Math.min(d.getUTCDate(), last(mo + n));
+  return Date.UTC(y, mo + n, day, d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
 };
 
 export function lineStatus(l) {

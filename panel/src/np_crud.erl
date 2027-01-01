@@ -62,7 +62,7 @@ spec(<<"bouquets">>) ->
     #{t => "bouquets", cols => [name, live_ids, movie_ids, series_ids, live_cats, movie_cats, series_cats], search => [id, name], filters => [], order => "t.id",
       extra => ", cardinality(t.live_ids) AS live_count, cardinality(t.movie_ids) AS movie_count, cardinality(t.series_ids) AS series_count"};
 spec(<<"packages">>) ->
-    #{t => "packages", cols => [name, is_trial, duration_days, trial_hours, max_connections, bouquet_ids, default_bouquet_ids, allowed_formats, credit_cost, enabled, forced_country],
+    #{t => "packages", cols => [name, is_trial, duration_months, duration_days, trial_hours, max_connections, bouquet_ids, default_bouquet_ids, allowed_formats, credit_cost, enabled, forced_country],
       search => [id, name], filters => [is_trial, enabled], order => "t.is_trial DESC, t.credit_cost, t.id", extra => ""};
 spec(<<"lines">>) ->
     #{t => "lines", cols => [username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, lock_ip, lock_ua, notes, is_restreamer,

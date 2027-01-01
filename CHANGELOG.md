@@ -3,6 +3,22 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.42
+
+### Added
+- **Generate trial: the reseller can type the username and password** (like XUI), or leave them empty to have them
+  made for you. The group's minimum lengths apply, a taken username is refused (no trial used), and a new line's
+  username / password can only use letters, digits and . _ - @ so it always works in the playback links.
+
+### Fixed
+- **A package of N months adds N calendar months** (it used to add 30 days per month): renewing 1 month gives the
+  same day next month, so 31, 30, 29 or 28 days depending on the month; the last day of a month stays the last day
+  (Jan 31, Feb 28, Mar 31, Apr 30). Everywhere a package sets an expiry: Renew, mass edit renew, reseller new line and
+  renew, XC line API, MAG / Enigma2 devices, the admin line form. The Renew window shows what is added
+  ("+1 month (31 days)").
+- Packages: the duration is a number of **months or days**. Existing packages of N x 30 days become N months once;
+  XC VM / XUI imports keep their months (and years = 12 months). Existing expiry dates are not changed.
+
 ## 1.6.41
 
 ### Changed

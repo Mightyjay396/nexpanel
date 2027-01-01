@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ResellerApiKey } from "./ApiKeys";
 import { Clapperboard, Coins, Film, History, Link2, CalendarPlus, KeyRound, Layers, Lock, Radio, StickyNote } from "lucide-react";
-import { api, fmt, lineStatus } from "../api";
+import { addMonths, api, fmt, lineStatus } from "../api";
 import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
 import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Select, Status, Textarea, useCopy, useToast } from "../ui";
@@ -240,8 +240,21 @@ function NoteModal({ line, base, admin, onClose, onDone }) {
 // expiry given by a package: from now, or added to the time left of base (an existing line's expiry)
 export const packageExpiry = (p, base) => {
   const from = Math.max(Date.now(), base ? new Date(base).getTime() : 0);
-  return new Date(from + (p.is_trial ? p.trial_hours * 3600e3 : p.duration_days * 86400e3)).toISOString();
+  return new Date(p.is_trial ? from + p.trial_hours * 3600e3 : addMonths(from, p.duration_months || 0) + (p.duration_days || 0) * 86400e3).toISOString();
 };
+
+// a package lasts N calendar months (31, 30, 29 or 28 days each) or N days
+function DurationPick({ v, set }) {
+  const unit = v._unit || (!v.duration_months && v.duration_days > 0 ? "days" : "months");
+  const n = unit === "months" ? v.duration_months : v.duration_days;
+  const put = (num, u) => { const x = Math.max(0, parseInt(num, 10) || 0); set("_unit", u); set("duration_months", u === "months" ? x : 0); set("duration_days", u === "months" ? 0 : x); };
+  return (
+    <div className="flex gap-2 max-w-xs">
+      <Input type="number" min="1" className="w-24" value={n || ""} onChange={(e) => put(e.target.value, unit)} data-testid="field-duration-value" />
+      <Select value={unit} onChange={(e) => put(n, e.target.value)} data-testid="field-duration-unit" options={[{ value: "months", label: "Months" }, { value: "days", label: "Days" }]} />
+    </div>
+  );
+}
 
 // choosing a package fills the connections and the expiry; going back to the line's own package restores its values
 function PackagePick({ value, set, packages }) {
@@ -264,7 +277,7 @@ function PackagePick({ value, set, packages }) {
     set("is_trial", back ? o.is_trial : !!p.is_trial);
   };
   return <Select data-testid="field-package_id" value={value.package_id ?? ""} placeholder="— None —" onChange={(e) => pick(e.target.value)}
-    options={packages.map((p) => ({ value: p.id, label: `${p.name} · ${p.is_trial ? `${p.trial_hours} h` : `${p.duration_days} days`} · ${p.max_connections} conn.` }))} />;
+    options={packages.map((p) => ({ value: p.id, label: `${p.name} · ${fmt.pkgDur(p)} · ${p.max_connections} conn.` }))} />;
 }
 
 // credits this reseller pays per package; empty = the package's normal price
@@ -366,11 +379,12 @@ export function Packages() {
   const [lk] = useLookups();
   return (
     <ResourcePage testid="packages-page" title="Packages" sub="What resellers can sell: duration, connections, bouquets and credit price" endpoint="/admin/packages" lookups={lk} createLabel="Add package"
-      defaults={{ enabled: true, is_trial: false, duration_days: 30, trial_hours: 24, max_connections: 1, credit_cost: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], default_bouquet_ids: [], forced_country: "" }}
+      defaults={{ enabled: true, is_trial: false, duration_months: 1, duration_days: 0, trial_hours: 24, max_connections: 1, credit_cost: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], default_bouquet_ids: [], forced_country: "" }}
       fields={[
         { key: "name", label: "Name", required: true },
         { key: "is_trial", label: "Trial package", type: "toggle", toggleLabel: "Free trial (no credits)" },
-        { key: "duration_days", label: "Duration (days)", type: "number", show: (v) => !v.is_trial },
+        { key: "duration_months", label: "Duration", type: "custom", show: (v) => !v.is_trial, render: (v, set) => <DurationPick v={v} set={set} />,
+          hint: "Months are calendar months: renewing 1 month gives the same day next month (31, 30, 29 or 28 days). The last day of a month stays the last day." },
         { key: "trial_hours", label: "Trial length (hours)", type: "number", show: (v) => v.is_trial },
         { key: "credit_cost", label: "Credit cost", type: "number", step: "0.01", show: (v) => !v.is_trial },
         { key: "max_connections", label: "Max connections", type: "number" },
@@ -386,7 +400,7 @@ export function Packages() {
       columns={[
         { key: "name", label: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
         { key: "type", label: "Type", sortKey: "is_trial", render: (r) => <Status value={r.is_trial ? "trial" : "active"} label={r.is_trial ? "Trial" : "Paid"} /> },
-        { key: "duration", label: "Duration", sortKey: "duration_days", render: (r) => <span className="font-mono">{r.is_trial ? `${r.trial_hours} h` : `${r.duration_days} days`}</span> },
+        { key: "duration", label: "Duration", sortKey: "duration_months", render: (r) => <span className="font-mono" data-testid={`package-duration-${r.id}`}>{fmt.pkgDur(r)}</span> },
         { key: "max_connections", label: "Connections", render: (r) => <span className="font-mono">{r.max_connections}</span> },
         { key: "credit_cost", label: "Cost", render: (r) => <span className="font-mono text-emerald-300">{r.is_trial ? "Free" : fmt.credits(r.credit_cost)}</span> },
         { key: "bouquets", label: "Bouquets", sortKey: "bouquet_ids", render: (r) => <span className="font-mono text-slate-400">{(r.bouquet_ids || []).length}</span> },

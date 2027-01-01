@@ -829,7 +829,7 @@ handle(<<"GET">>, [<<"lookups">>], Req, U) ->
         "'proxies', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'group_id', group_id) ORDER BY id) FROM source_proxies), '[]'),"
         "'proxy_groups', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY lower(name)) FROM proxy_groups), '[]'),"
         "'packages', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'is_trial', is_trial, 'credit_cost', credit_cost, 'enabled', enabled, "
-        "'duration_days', duration_days, 'trial_hours', trial_hours, 'max_connections', max_connections, 'bouquet_ids', bouquet_ids, 'default_bouquet_ids', default_bouquet_ids, 'forced_country', forced_country) ORDER BY id) FROM packages), '[]'),"
+        "'duration_months', duration_months, 'duration_days', duration_days, 'trial_hours', trial_hours, 'max_connections', max_connections, 'bouquet_ids', bouquet_ids, 'default_bouquet_ids', default_bouquet_ids, 'forced_country', forced_country) ORDER BY id) FROM packages), '[]'),"
         "'resellers', coalesce((SELECT json_agg(json_build_object('id', id, 'name', username, 'parent_id', parent_id) ORDER BY username) FROM users WHERE role = 'reseller'), '[]'),"
         "'groups', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'is_admin', is_admin) ORDER BY is_admin DESC, id) FROM member_groups), '[]'),"
         "'servers', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'role', role) ORDER BY id) FROM servers WHERE role <> 'proxy'), '[]'),"

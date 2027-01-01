@@ -138,7 +138,7 @@ handle(<<"POST">>, [<<"dns">>, <<"check">>], Req, _U) ->
     end;
 handle(<<"GET">>, [<<"packages">>], Req, U) ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(p ORDER BY p.is_trial DESC, p.credit_cost), '[]') FROM "
-                         "(SELECT id, name, is_trial, duration_days, trial_hours, max_connections, allowed_formats, default_bouquet_ids, forced_country, "
+                         "(SELECT id, name, is_trial, duration_months, duration_days, trial_hours, max_connections, allowed_formats, default_bouquet_ids, forced_country, "
                          "coalesce((SELECT (package_prices->>k.id::text)::float8 FROM users WHERE id = $2), credit_cost::float8) AS credit_cost, "
                          "(SELECT coalesce(json_agg(json_build_object('id', b.id, 'name', b.name) ORDER BY array_position(k.bouquet_ids, b.id)), '[]') "
                          " FROM bouquets b WHERE b.id = ANY(k.bouquet_ids)) AS bouquets "
@@ -409,7 +409,7 @@ owned(U, Ids) ->
 pkg(C, G, Pid, U) ->
     lists:member(Pid, maps:get(<<"package_ids">>, G)) orelse biz(<<"This package is not available to your group">>),
     case np_db:cq(C, "SELECT coalesce((SELECT (package_prices->>$2)::float8 FROM users WHERE id = $3), credit_cost::float8), is_trial, duration_days, "
-                     "trial_hours, max_connections, bouquet_ids, allowed_formats, name FROM packages WHERE id = $1 AND enabled",
+                     "trial_hours, max_connections, bouquet_ids, allowed_formats, name, duration_months FROM packages WHERE id = $1 AND enabled",
                   [Pid, integer_to_binary(Pid), uid(U)]) of
         {ok, _, [Row]} -> Row;
         _ -> biz(<<"Please choose a valid package">>)
@@ -422,6 +422,13 @@ cred(B, K, Min, What) ->
             byte_size(X) >= Min orelse biz(<<What/binary, " needs at least ", (integer_to_binary(Min))/binary, " characters">>),
             X;
         _ -> np_util:rand_str(max(10, Min))
+    end.
+
+%% a username / password typed for a new line goes in the playback links (/live/user/pass/...): no space, / ? # & etc.
+safe(X, What) ->
+    case re:run(X, "^[A-Za-z0-9._@-]+$", [{capture, none}]) of
+        match -> X;
+        nomatch -> biz(<<What/binary, " can only use letters, digits and . _ - @">>)
     end.
 
 %% bouquets chosen for a line: a subset of the package's, in the reseller's order (needs edit_bouquets)
@@ -438,13 +445,13 @@ create_line(U, G, B) ->
     Pid = np_util:int(maps:get(<<"package_id">>, B, 0)),
     NoTrials = np_util:sb(<<"disable_trial">>),
     np_db:tx(fun(C) ->
-        {Cost, Trial, Days, Hours, MaxC, Bq, Fmts, PName} = pkg(C, G, Pid, U),
+        {Cost, Trial, Days, Hours, MaxC, Bq, Fmts, PName, Months} = pkg(C, G, Pid, U),
         {DefBq, PkgCc} = case np_db:cq(C, "SELECT default_bouquet_ids, forced_country FROM packages WHERE id = $1", [Pid]) of
                              {ok, _, [{D, Pc}]} -> {case D of _ when is_list(D) -> D; _ -> [] end, Pc};
                              _ -> {[], <<>>}
                          end,
-        User = cred(B, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>),
-        Pass = cred(B, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>),
+        User = safe(cred(B, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>), <<"The username">>),
+        Pass = safe(cred(B, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>), <<"The password">>),
         case Trial of
             true ->
                 NoTrials andalso biz(<<"Trials are currently disabled">>),
@@ -457,16 +464,17 @@ create_line(U, G, B) ->
         end,
         Restrict = can(U, <<"line_restrictions">>),
         Lock = fun(K) -> case Restrict of true -> maps:get(K, B, <<>>); false -> <<>> end end,
-        Interval = case Trial of true -> {"make_interval(hours => $5)", Hours}; false -> {"make_interval(days => $5)", Days} end,
+        Len = case Trial of true -> Hours; false -> Days end,
         Fp = can(U, <<"anti_block">>) andalso maps:get(<<"force_proxy">>, B, false) =:= true,
         Cc = case PkgCc of
                  <<>> -> case set_country(U) of true -> country(maps:get(<<"forced_country">>, B, <<>>)); false -> <<>> end;
                  _ -> PkgCc
              end,
         {ok, 1, _, [{Id, J}]} = np_db:cq(C, ["INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, notes, lock_ip, lock_ua, force_proxy, forced_country) "
-                                             "VALUES ($1, $2, $3, $4, now() + ", element(1, Interval), ", $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id, to_jsonb(lines.*)"],
-                                         [User, Pass, Uid, Pid, element(2, Interval), MaxC, pick_bouquets(U, B, Bq, DefBq), Fmts, Trial, maps:get(<<"notes">>, B, <<>>),
-                                          Lock(<<"lock_ip">>), Lock(<<"lock_ua">>), Fp, Cc]),
+                                             "VALUES ($1, $2, $3, $4, CASE WHEN $9::boolean THEN now() + make_interval(hours => $5::int) ELSE np_add_months(now(), $15::int) + make_interval(days => $5::int) END, "
+                                             "$6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id, to_jsonb(lines.*)"],
+                                         [User, Pass, Uid, Pid, Len, MaxC, pick_bouquets(U, B, Bq, DefBq), Fmts, Trial, maps:get(<<"notes">>, B, <<>>),
+                                          Lock(<<"lock_ip">>), Lock(<<"lock_ua">>), Fp, Cc, Months]),
         _ = Trial andalso is_tuple(np_db:cq(C, "INSERT INTO activity_log(actor_id, actor_name, role, action, target_type, target_id) VALUES ($1, $2, 'reseller', 'create_trial', 'lines', $3)",
                                         [Uid, maps:get(<<"username">>, U), Id])),
         case Trial orelse Cost =< 0 of
@@ -528,9 +536,9 @@ quote_line(U, G, Id, Pid) ->
     case np_db:tx(fun(C) -> pkg(C, G, Pid, U) end) of
         {error, {biz, M}} -> {error, M};
         {error, _} = E -> E;
-        {_, true, _, _, _, _, _, _} -> {error, <<"A trial package cannot be used to extend">>};
-        {Cost, false, Days, _H, MaxC, _, _, PName} ->
-            case np_renew:quote(Id, {tree, uid(U)}, {Days, MaxC}) of
+        {_, true, _, _, _, _, _, _, _} -> {error, <<"A trial package cannot be used to extend">>};
+        {Cost, false, Days, _H, MaxC, _, _, PName, Months} ->
+            case np_renew:quote(Id, {tree, uid(U)}, {Months, Days, MaxC}) of
                 {ok, Q} ->
                     Credits = np_db:val("SELECT credits::float8 FROM users WHERE id = $1", [uid(U)]),
                     {ok, Q#{<<"package_name">> => PName, <<"cost">> => Cost, <<"credits">> => Credits, <<"credits_after">> => Credits - Cost}};
@@ -541,9 +549,9 @@ quote_line(U, G, Id, Pid) ->
 extend_line(U, G, Id, Pid) ->
     Uid = uid(U),
     np_db:tx(fun(C) ->
-        {Cost, Trial, Days, _H, MaxC, Bq, Fmts, PName} = pkg(C, G, Pid, U),
+        {Cost, Trial, Days, _H, MaxC, Bq, Fmts, PName, Months} = pkg(C, G, Pid, U),
         Trial andalso biz(<<"A trial package cannot be used to extend">>),
-        case np_renew:update(C, Id, {tree, Uid}, {Pid, Days, MaxC, Bq, Fmts}) of
+        case np_renew:update(C, Id, {tree, Uid}, {Pid, Months, Days, MaxC, Bq, Fmts}) of
             {ok, 1, _, [{User, J}]} ->
                 _ = Cost > 0 andalso is_tuple(np_db:cq(C, "SELECT np_credit($1, $2::numeric, $3, $1, $4)", [Uid, -Cost, <<"Extend ", User/binary, " (", PName/binary, ")">>, Id])),
                 {ok, json:decode(J)};

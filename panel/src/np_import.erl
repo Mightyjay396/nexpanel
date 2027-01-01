@@ -513,17 +513,18 @@ spec(<<"packages">>, #{conn := C, cmd := Cmd}) ->
      fun(R, P) ->
          Trial = g(R, <<"official">>) =/= 1 andalso g(R, <<"trial">>) =:= 1,
          #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"name">> => s(R, <<"n">>), <<"trial">> => Trial,
-           <<"days">> => case Trial of true -> 0; false -> days(int(g(R, <<"od">>), 0), s(R, <<"odi">>)) end,
+           <<"months">> => case Trial of true -> 0; false -> months(int(g(R, <<"od">>), 0), s(R, <<"odi">>)) end,
+           <<"days">> => case Trial of true -> 0; false -> case months(1, s(R, <<"odi">>)) of 0 -> days(int(g(R, <<"od">>), 0), s(R, <<"odi">>)); _ -> 0 end end,
            <<"hours">> => case Trial of true -> hours(int(g(R, <<"td">>), 0), s(R, <<"tdi">>)); false -> 0 end,
            <<"mc">> => max(1, int(g(R, <<"mc">>), 1)), <<"bq">> => [ref(P, I) || I <- ids(g(R, <<"bq">>))], <<"fmts">> => formats(g(R, <<"fmt">>)),
            <<"cost">> => num(case Trial of true -> g(R, <<"tc">>); false -> g(R, <<"oc">>) end), <<"fc">> => fc(g(R, <<"fc">>))}
      end,
-     "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, name text, trial boolean, days int, hours int, mc int, bq text[], fmts text[], cost numeric, fc text)), "
+     "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, name text, trial boolean, months int, days int, hours int, mc int, bq text[], fmts text[], cost numeric, fc text)), "
      "y AS (SELECT x.*, ARRAY(SELECT b.id FROM unnest(x.bq) WITH ORDINALITY e(v, o) JOIN bouquets b ON b.import_ref = e.v ORDER BY e.o) AS bids FROM x), "
-     "u AS (UPDATE packages p SET name = y.name, is_trial = y.trial, duration_days = y.days, trial_hours = y.hours, max_connections = y.mc, "
+     "u AS (UPDATE packages p SET name = y.name, is_trial = y.trial, duration_months = coalesce(y.months, 0), duration_days = y.days, trial_hours = y.hours, max_connections = y.mc, "
      "  bouquet_ids = y.bids, allowed_formats = y.fmts, credit_cost = y.cost, forced_country = coalesce(y.fc, '') FROM y WHERE p.import_ref = y.ref RETURNING p.id) "
-     "INSERT INTO packages(name, is_trial, duration_days, trial_hours, max_connections, bouquet_ids, allowed_formats, credit_cost, enabled, forced_country, import_ref) "
-     "SELECT y.name, y.trial, y.days, y.hours, y.mc, y.bids, y.fmts, y.cost, true, coalesce(y.fc, ''), y.ref FROM y "
+     "INSERT INTO packages(name, is_trial, duration_months, duration_days, trial_hours, max_connections, bouquet_ids, allowed_formats, credit_cost, enabled, forced_country, import_ref) "
+     "SELECT y.name, y.trial, coalesce(y.months, 0), y.days, y.hours, y.mc, y.bids, y.fmts, y.cost, true, coalesce(y.fc, ''), y.ref FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM packages p WHERE p.import_ref = y.ref) ON CONFLICT DO NOTHING", "packages"};
 
 spec(<<"groups">>, #{conn := C, cmd := Cmd, prefix := P0}) ->
@@ -945,6 +946,10 @@ container(C, Src) ->
         B when is_binary(B), B =/= <<>> -> B;
         _ -> case filename:extension(Src) of <<".", E/binary>> when byte_size(E) =< 4 -> E; _ -> <<"mp4">> end
     end.
+%% XUI months and years are calendar months in NexPanel
+months(N, <<"months">>) -> N;
+months(N, <<"years">>) -> N * 12;
+months(_, _) -> 0.
 days(N, <<"months">>) -> N * 30;
 days(N, <<"years">>) -> N * 365;
 days(N, <<"hours">>) -> max(1, (N + 23) div 24);

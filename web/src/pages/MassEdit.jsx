@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Info, ListChecks, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
-import { api } from "../api";
+import { api, fmt } from "../api";
 import { DatePick } from "../DatePick";
 import { useAuth } from "../App";
 import { can } from "../perms";
@@ -95,7 +95,7 @@ function ExpiryEditor({ c, set, lookups, tid }) {
   return (
     <div className="space-y-1.5">
       <Select data-testid={`${tid}-package`} value={c.value || ""} placeholder="Choose a package…" onChange={(e) => set({ value: e.target.value ? Number(e.target.value) : null })}
-        options={pk.map((p) => ({ value: p.id, label: `${p.name} — ${p.duration_days} days · ${p.max_connections} conn.` }))} />
+        options={pk.map((p) => ({ value: p.id, label: `${p.name} — ${fmt.pkgDur(p)} · ${p.max_connections} conn.` }))} />
       <p className="text-[11px] text-slate-500">Sets the package, connections and formats; each line keeps its bouquets that are in the new package (none of them: the package's). Days left are kept only for lines that keep the same number of connections; the others start today.</p>
     </div>
   );

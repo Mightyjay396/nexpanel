@@ -1951,3 +1951,17 @@ CREATE TRIGGER np_stream_ondemand_arc BEFORE INSERT OR UPDATE OF tv_archive, alw
 -- cores); 2 cores kept an HD channel far below real time: servers still on the old default move to it once
 WITH m AS (INSERT INTO settings(key, value) VALUES ('logo_cores_auto', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
 UPDATE settings SET value = '0' WHERE key = 'logo_max_cores' AND value = '2' AND EXISTS (SELECT 1 FROM m);
+-- v1.6.42: a package can last calendar months: renewing 1 month gives the same day next month (31, 30, 29 or 28 days;
+-- the last day of a month stays the last day, so a line ending on the 31st does not slide to the 28th after February).
+-- Computed in UTC like the expiry dates. Packages of N x 30 days (NexPanel counted a month as 30 days) become N months once
+ALTER TABLE packages ADD COLUMN IF NOT EXISTS duration_months int NOT NULL DEFAULT 0;
+CREATE OR REPLACE FUNCTION np_add_months(t timestamptz, n int) RETURNS timestamptz LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN t IS NULL OR coalesce(n, 0) <= 0 THEN t
+              ELSE (CASE WHEN extract(day FROM u + interval '1 day') = 1
+                         THEN date_trunc('month', u) + make_interval(months => n + 1) - interval '1 day' + (u - date_trunc('day', u))
+                         ELSE u + make_interval(months => n) END) AT TIME ZONE 'UTC' END
+  FROM (SELECT t AT TIME ZONE 'UTC' AS u) x
+$$;
+WITH m AS (INSERT INTO settings(key, value) VALUES ('pkg_months_auto', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
+UPDATE packages SET duration_months = duration_days / 30, duration_days = 0
+WHERE NOT is_trial AND duration_months = 0 AND duration_days > 0 AND duration_days % 30 = 0 AND EXISTS (SELECT 1 FROM m);

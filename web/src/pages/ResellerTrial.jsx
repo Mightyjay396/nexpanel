@@ -4,7 +4,7 @@ import { api } from "../api";
 import { useAuth } from "../App";
 import { Button, Field, Input, Modal, Select, useToast } from "../ui";
 
-// Generate trial: the trial package already chosen, name and password made for you, an optional note (e.g. the customer's email)
+// Generate trial: the trial package already chosen, your own username / password or made for you (like XUI), an optional note
 export function TrialButton({ onCreated }) {
   const [open, setOpen] = useState(false);
   return (
@@ -23,7 +23,7 @@ function TrialModal({ onClose, onCreated }) {
   const { refresh } = useAuth();
   const [pk, setPk] = useState(null);
   const [me, setMe] = useState(null);
-  const [f, setF] = useState({ package_id: "", notes: "" });
+  const [f, setF] = useState({ package_id: "", username: "", password: "", notes: "" });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     api("/reseller/packages").then((all) => {
@@ -41,7 +41,8 @@ function TrialModal({ onClose, onCreated }) {
   const go = async () => {
     setBusy(true);
     try {
-      const body = { package_id: Number(f.package_id), ...(f.notes.trim() ? { notes: f.notes.trim() } : {}) };
+      const body = { package_id: Number(f.package_id) };
+      for (const k of ["username", "password", "notes"]) if (f[k].trim()) body[k] = f[k].trim();
       const l = await api("/reseller/lines", { method: "POST", body });
       refresh();
       toast("Trial ready");
@@ -69,8 +70,14 @@ function TrialModal({ onClose, onCreated }) {
                 options={pk.map((x) => ({ value: String(x.id), label: label(x) }))} />
             </Field>
           )}
-          <Field label="Note (optional)" hint="Username and password are made for you.">
-            <Input data-testid="trial-note-input" autoFocus value={f.notes} maxLength={500} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Customer email or name" />
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Username"><Input data-testid="trial-username-input" autoFocus value={f.username} maxLength={64} autoComplete="off" onChange={(e) => setF({ ...f, username: e.target.value })} placeholder="Auto" /></Field>
+            <Field label="Password"><Input data-testid="trial-password-input" value={f.password} maxLength={64} autoComplete="off" onChange={(e) => setF({ ...f, password: e.target.value })} placeholder="Auto" /></Field>
+          </div>
+          <p className="text-[11px] text-slate-500 -mt-1" data-testid="trial-cred-hint">Leave empty to have them made for you. Letters, digits and . _ - @
+            {g.min_username_length ? ` · username at least ${g.min_username_length}` : ""}{g.min_password_length ? ` · password at least ${g.min_password_length}` : ""} characters.</p>
+          <Field label="Note (optional)">
+            <Input data-testid="trial-note-input" value={f.notes} maxLength={500} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Customer email or name" />
           </Field>
         </form>
       )}

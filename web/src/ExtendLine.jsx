@@ -5,6 +5,8 @@ import { Button, Modal, cx } from "./ui";
 
 const left = (q) => (!q.current_expires_at ? "never expires" : q.days_left >= 1 ? `${q.days_left} day${q.days_left > 1 ? "s" : ""} left` : q.hours_left > 0 ? `${q.hours_left} h left` : "expired");
 const conn = (n) => `${n} connection${n > 1 ? "s" : ""}`;
+// what the renewal adds: "1 month (31 days)", "30 days"
+const added = (q) => `${fmt.pkgDur({ duration_months: q.months, duration_days: q.days })}${q.months ? ` (${q.added_days} days)` : ""}`;
 
 function PackageCard({ p, on, line, cost, pick }) {
   const change = line.max_connections !== p.max_connections;
@@ -15,7 +17,7 @@ function PackageCard({ p, on, line, cost, pick }) {
         <span className="text-xs font-semibold text-slate-100 truncate">{p.name}</span>
         {on && <Check className="w-3.5 h-3.5 text-blue-300 shrink-0" />}
       </div>
-      <div className="text-[11px] font-mono text-slate-400 mt-0.5">{p.duration_days} days · {conn(p.max_connections)}{cost ? ` · ${fmt.credits(p.credit_cost)} cr` : ""}</div>
+      <div className="text-[11px] font-mono text-slate-400 mt-0.5">{fmt.pkgDur(p)} · {conn(p.max_connections)}{cost ? ` · ${fmt.credits(p.credit_cost)} cr` : ""}</div>
       <div className="flex flex-wrap gap-1 mt-1.5">
         {line.package_id === p.id && <span className="px-1.5 py-px rounded text-[10px] bg-emerald-500/15 text-emerald-300">Current package</span>}
         {change && <span className="px-1.5 py-px rounded text-[10px] bg-amber-500/15 text-amber-300">{line.max_connections} → {p.max_connections} conn.</span>}
@@ -36,7 +38,7 @@ function Result({ q, cost }) {
         <ArrowRight className="w-4 h-4 text-slate-500" />
         <div><div className="text-[10px] uppercase tracking-wider text-slate-500">After renewal</div>
           <div className="font-mono text-xs text-emerald-300" data-testid="extend-new-expiry">{fmt.expiry(q.new_expires_at)}</div>
-          <div className="text-[11px] text-slate-500">{conn(q.conn_to)} · +{q.days} days</div></div>
+          <div className="text-[11px] text-slate-500" data-testid="extend-added">{conn(q.conn_to)} · +{added(q)}</div></div>
       </div>
       {!q.current_expires_at && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 flex gap-2 text-xs text-amber-100" data-testid="extend-never-warning">
@@ -46,7 +48,7 @@ function Result({ q, cost }) {
         </div>
       )}
       {q.carried && q.days_left > 0 && (
-        <p className="text-[11px] text-emerald-300/90 flex items-center gap-1.5" data-testid="extend-carry-info"><CalendarCheck className="w-3.5 h-3.5" />Same number of connections: the {q.days_left} days left are kept and the {q.days} days are added.</p>
+        <p className="text-[11px] text-emerald-300/90 flex items-center gap-1.5" data-testid="extend-carry-info"><CalendarCheck className="w-3.5 h-3.5" />Same number of connections: the {q.days_left} days left are kept and {added(q)} is added on top.</p>
       )}
       {!q.carried && (
         <div className={cx("rounded-md border p-3 flex gap-2 text-xs", lost ? "border-amber-500/40 bg-amber-500/10 text-amber-100" : "border-white/10 bg-side text-slate-300")} data-testid="extend-conn-warning">
