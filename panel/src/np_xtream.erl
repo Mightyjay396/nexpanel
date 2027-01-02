@@ -6,10 +6,27 @@
 params(Req) ->
     Qs = try cowboy_req:parse_qs(Req) catch _:_ -> [] end,
     {Form, R} = case cowboy_req:has_body(Req) of
-                    true -> try cowboy_req:read_urlencoded_body(Req) of {ok, F, R2} -> {F, R2} catch _:_ -> {[], Req} end;
+                    true -> try form(Req) catch _:_ -> {[], Req} end;
                     false -> {[], Req}
                 end,
     {maps:from_list([{K, V} || {K, V} <- Qs ++ Form, is_binary(V)]), R}.
+
+%% a POST form: urlencoded or multipart/form-data (some apps), both taken like XUI's PHP $_REQUEST
+form(Req) ->
+    case cowboy_req:parse_header(<<"content-type">>, Req) of
+        {<<"multipart">>, <<"form-data">>, _} -> parts(Req, []);
+        _ -> {ok, F, R} = cowboy_req:read_urlencoded_body(Req), {F, R}
+    end.
+
+parts(Req, Acc) ->
+    case cowboy_req:read_part(Req) of
+        {done, R} -> {lists:reverse(Acc), R};
+        {ok, H, R} ->
+            case {cow_multipart:form_data(H), cowboy_req:read_part_body(R, #{length => 65536})} of
+                {{data, K}, {ok, V, R2}} -> parts(R2, [{K, V} | Acc]);
+                {_, {_, _, R2}} -> parts(R2, Acc)
+            end
+    end.
 
 %% line lookup with the security settings: blocked IPs, failed-login and brute force counters, case sensitivity,
 %% and the line's restrictions when "Restrictions on playlists & API" is on

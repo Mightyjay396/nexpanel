@@ -288,9 +288,20 @@ func devicePath(p []string) bool {
 	return false
 }
 
+// mergeSlashes, like nginx (merge_slashes on, XUI): an app given "http://host/" asks for //player_api.php
+func mergeSlashes(u *url.URL) {
+	for strings.Contains(u.Path, "//") {
+		u.Path = strings.ReplaceAll(u.Path, "//", "/")
+	}
+	for strings.Contains(u.RawPath, "//") {
+		u.RawPath = strings.ReplaceAll(u.RawPath, "//", "/")
+	}
+}
+
 // edge routes stream URLs to the engine and everything else to the panel
 func edge(panel http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		mergeSlashes(r.URL)
 		if strings.HasPrefix(r.URL.Path, "/np-r/") {
 			var ok bool
 			if r, rw, ok = relayIn(rw, r); !ok {

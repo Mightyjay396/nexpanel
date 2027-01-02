@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.43
+
+### Fixed
+- **Apps that did not connect** (GitHub #24, "invalid username or password" in most apps): an address typed with a
+  slash at the end (`http://host/`) made apps ask for `//player_api.php`, answered with the panel's web page; slashes
+  in a row are now merged like XUI's nginx, on the main server and the load balancers (API, playlists, guide,
+  streams). A login sent as a `multipart/form-data` form (some apps) is now read like a normal form, as XUI's PHP does.
+
 ## 1.6.42
 
 ### Added

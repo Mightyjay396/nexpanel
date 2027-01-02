@@ -2,7 +2,7 @@
 -export([init/2]).
 
 init(Req0, St) ->
-    Path = cowboy_req:path(Req0),
+    Path = merge_slashes(cowboy_req:path(Req0)),
     Req = try case app_off(Path) of
                   true -> cowboy_req:reply(503, #{<<"content-type">> => <<"text/plain; charset=utf-8">>}, np_auth:maint_msg(), Req0);
                   false -> route(Path, Req0)
@@ -12,6 +12,13 @@ init(Req0, St) ->
               np_util:err(Req0, 500, <<"internal_error">>)
           end,
     {ok, Req, St}.
+
+%% like nginx (merge_slashes on, XUI): an app given "http://host/" asks for //player_api.php
+merge_slashes(P) ->
+    case binary:match(P, <<"//">>) of
+        nomatch -> P;
+        _ -> merge_slashes(binary:replace(P, <<"//">>, <<"/">>, [global]))
+    end.
 
 %% Settings > General > Maintenance > "Apps too": player API, playlists, guide, Enigma2 and MAG portal answer the message
 -define(APPS, [<<"/player_api.php">>, <<"/panel_api.php">>, <<"/get.php">>, <<"/xmltv.php">>, <<"/enigma2.php">>, <<"/enigma2">>, <<"/xplugin.php">>,
