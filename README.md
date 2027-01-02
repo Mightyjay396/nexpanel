@@ -25,6 +25,34 @@ It is written from scratch as a native alternative to XC_VM / XUI:
 No FFmpeg: the engine reads, checks and remuxes MPEG-TS, HLS, fMP4 and DASH (including ClearKey CENC/CBCS) natively in
 Go, and the optional transcode (beta) re-encodes H.264 inside the engine too.
 
+## What sets NexPanel apart
+
+- **Adaptive bitrate (beta)**: on the channels you choose, the HLS link (`.m3u8`) carries every quality of the source
+  (never above the channel's own) to the apps you list in Settings > Streaming and to restreamers' NexPanel servers, so
+  a player that supports adaptive bitrate switches quality on its own with the viewer's connection. Tested by the
+  author on his own player; an app without adaptive bitrate keeps getting one quality. Still one connection to the
+  source. On the server side, **adaptive quality** steps a channel down to a lower quality of the source when the
+  server's own link is too slow, without cutting, and back up when it is stable again.
+- **ClearKey engine built in**: DASH / MPD and HLS fMP4 with CENC / CBCS keys played inside the Go engine, with no
+  FFmpeg, no external decrypter and no process per channel (67 ClearKey channels use about 75 % of one CPU core on the
+  author's server).
+- **No FFmpeg at all**: MPEG-TS, HLS, fMP4 and DASH are read, checked packet by packet and remuxed natively; the
+  optional transcode (beta) re-encodes H.264 inside the engine, with a logo on the picture, and gives each channel the
+  CPU cores its picture needs.
+- **Updates that never drop viewers**: one click updates the main server, then each load balancer one at a time; the
+  new engine takes over from the running one while people keep watching.
+- **Load balancers that keep working alone**: each keeps a local copy of the lines and catalogue and keeps authorizing
+  viewers while the main server is unreachable.
+- **Cards over the live picture, without transcoding (beta)**: announcements for the viewers you choose, and each
+  reseller's own renewal card (logo, contacts, QR code, days left) for his clients whose subscription ends soon.
+- **Security Center**: attacks blocked on every server with two-stage bans, brute-force limits tolerant of real
+  customers, an SSH guard and a security checkup.
+- **Safe modules**: installed from a `.zip`, a GitHub repository or the module market; each install is checked first
+  and the database is copied before its migrations (Go back).
+- **Switch from XC_VM / XUI.one in one step**: import over SSH or from a backup `.sql` (channels, movies, series,
+  lines, resellers, packages, MAG / Enigma2 devices, EPG...), only the differences on a panel that already has data.
+  The Xtream API, M3U, XMLTV, MAG portal and XC VM APIs answer like XC VM, so the apps keep working.
+
 ## Built-in ClearKey engine
 
 ClearKey channels (DASH / MPD and HLS fMP4) are played **inside the Go engine itself**: no FFmpeg, no external
